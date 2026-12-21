@@ -12,7 +12,7 @@ const userSchema = new Schema<SystemUser>(
     role: {
       type: String,
       enum: ['affiliate', 'admin', 'user'],
-      default: 'affiliate',
+      default: 'user',
       index: true,
     },
     status: {
@@ -23,6 +23,14 @@ const userSchema = new Schema<SystemUser>(
     },
     isVerified: { type: Boolean, default: false, index: true },
     isActive: { type: Boolean, default: true, index: true },
+    countryCode: { type: String, default: 'NG', trim: true, uppercase: true },
+    localCurrency: { type: String, default: 'NGN', trim: true, uppercase: true },
+    localWalletBalance: { type: Number, default: 0, min: 0 },
+    usdWalletBalance: { type: Number, default: 0, min: 0 },
+    registrationBonusClaimed: { type: Boolean, default: false },
+    referredByAffiliateId: { type: String, default: '', index: true },
+    referredByCode: { type: String, default: '', trim: true, uppercase: true },
+    registrationCommissionAwarded: { type: Boolean, default: false },
     createdBy: { type: String, default: '' },
     verifiedBy: { type: String, default: '' },
     verifiedAt: { type: String, default: '' },

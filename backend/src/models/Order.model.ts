@@ -16,14 +16,15 @@ const orderItemSchema = new Schema<OrderItem>(
 const orderSchema = new Schema<Order>(
   {
     id: { type: String, required: true, unique: true, index: true },
+    userId: { type: String, sparse: true, index: true },
     customerName: { type: String, required: true, trim: true },
     customerEmail: { type: String, required: true, trim: true, lowercase: true, index: true },
-    customerWhatsApp: { type: String, required: true, trim: true, index: true },
+    customerWhatsApp: { type: String, default: '', trim: true, index: true },
     items: { type: [orderItemSchema], required: true },
     totalAmount: { type: Number, required: true, min: 0 },
     paymentMethod: {
       type: String,
-      enum: ['Paystack', 'Direct Bank Transfer', 'USDT', 'Bybit', 'Binance'],
+      enum: ['Paystack', 'Direct Bank Transfer', 'USDT', 'Bybit', 'Binance', 'Local Wallet', 'USD Wallet'],
       required: true,
     },
     paymentStatus: {
@@ -53,6 +54,9 @@ const orderSchema = new Schema<Order>(
     transactionHash: { type: String },
     proofNote: { type: String },
     proofImage: { type: String },
+    walletCurrency: { type: String },
+    walletAmountCharged: { type: Number },
+    exchangeRateUsed: { type: Number },
     verifiedBy: { type: String },
     verifiedAt: { type: String },
     fulfillmentNotes: { type: String },

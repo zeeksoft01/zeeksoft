@@ -8,9 +8,12 @@ import {
   ShoppingBag,
   Link2,
   Check,
+  PlayCircle,
 } from 'lucide-react';
 import { Product } from '../types';
 import { copyTextSafe, getProductUrl } from '../utils/productUrl';
+import { isValidYouTubeUrl } from '../utils/youtube';
+import { VideoTutorialModal } from './VideoTutorialModal';
 
 interface ProductCardProps {
   product: Product;
@@ -28,6 +31,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   onAddToCart,
 }) => {
   const [linkCopied, setLinkCopied] = useState(false);
+  const [showVideoModal, setShowVideoModal] = useState(false);
+  const hasVideo = isValidYouTubeUrl(product.tutorialVideoUrl);
   const formattedPrice = product.price.toLocaleString('en-NG');
 
   const getDurationColor = (duration: string) => {
@@ -185,8 +190,31 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               <span>Enquire</span>
             </button>
           </div>
+
+          {hasVideo && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowVideoModal(true);
+              }}
+              className="w-full py-2 px-3 rounded-lg text-xs font-extrabold text-[#061B45] bg-orange-50 hover:bg-orange-100 border border-orange-200 transition-colors flex items-center justify-center gap-1.5"
+            >
+              <PlayCircle className="w-3.5 h-3.5 text-[#FF7900]" />
+              <span>How to Use It</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {hasVideo && (
+        <VideoTutorialModal
+          isOpen={showVideoModal}
+          onClose={() => setShowVideoModal(false)}
+          title={product.name}
+          videoUrl={product.tutorialVideoUrl}
+        />
+      )}
     </div>
   );
 };

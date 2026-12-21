@@ -43,7 +43,10 @@ import {
   RotateCcw,
   Download,
   Reply,
+  Users,
+  PlayCircle,
 } from 'lucide-react';
+import { getYouTubeEmbedUrl, isValidYouTubeUrl } from '../utils/youtube';
 import {
   Product,
   Order,
@@ -69,6 +72,7 @@ import { BrandIdentitySettings } from '../components/admin/BrandIdentitySettings
 import { AffiliateProgrammeAdmin } from '../components/admin/AffiliateProgrammeAdmin';
 import { EmailMarketingAdmin } from '../components/admin/EmailMarketingAdmin';
 import { ProductDeliveryAdmin } from '../components/admin/ProductDeliveryAdmin';
+import { AdminUsersPanel } from '../components/admin/AdminUsersPanel';
 
 interface AdminPageProps {
   authToken?: string | null;
@@ -110,6 +114,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     | 'reviews'
     | 'inquiries'
     | 'affiliates'
+    | 'users'
     | 'admins'
     | 'logs'
   >('overview');
@@ -265,6 +270,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     if (file) {
       processImageFile(file);
     }
+    e.target.value = '';
   };
 
   // Generic asset upload helper for brand logos, favicons, OG cards, and slider backgrounds
@@ -642,6 +648,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     e.preventDefault();
     if (!token || !editingProduct) return;
 
+    setSaveErrorMsg('');
+    setSaveSuccessMsg('');
+    setImageUploadError('');
+
     if (!editingProduct.image?.trim()) {
       setSaveErrorMsg('Please upload a product image or choose a visual preset before saving.');
       return;
@@ -672,6 +682,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       ? Math.max(100, Math.round(parsedUsdPrice * activeRate))
       : Math.max(100, Math.round(Number(editingProduct.price) || 0));
 
+    const rawTutorialVideo = (editingProduct.tutorialVideoUrl || '').trim();
+    if (rawTutorialVideo && !isValidYouTubeUrl(rawTutorialVideo)) {
+      setSaveErrorMsg(
+        'Please enter a valid YouTube video URL (e.g. https://www.youtube.com/watch?v=... or https://youtu.be/...).'
+      );
+      return;
+    }
+
     const payload: any = {
       ...editingProduct,
       priceSourceCurrency: isUsdMode ? 'USD' : 'NGN',
@@ -679,6 +697,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       price: computedNgnPrice,
       commissionRateOverride: hasCommissionOverride
         ? Number(editingProduct.commissionRateOverride)
+        : isNewProduct
+        ? undefined
+        : null,
+      tutorialVideoUrl: rawTutorialVideo
+        ? rawTutorialVideo
         : isNewProduct
         ? undefined
         : null,
@@ -1022,7 +1045,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             { id: 'reviews', label: 'Customer Reviews', icon: Star, badge: stats?.pendingReviews },
             { id: 'inquiries', label: 'Inquiries / Contact', icon: Mail, badge: stats?.unreadInquiries },
             { id: 'affiliates', label: 'Affiliates & Payouts', icon: Coins, count: affiliates.length },
-            { id: 'admins', label: 'Users & Roles', icon: Shield, count: adminUsers.length },
+            { id: 'users', label: 'Users & Wallets', icon: Users, count: adminUsers.length },
+            { id: 'admins', label: 'Admins & Roles', icon: Shield, count: adminUsers.filter((u) => u.role === 'admin').length },
             { id: 'logs', label: 'System Audit Logs', icon: Key },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -1096,7 +1120,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               { id: 'reviews', label: 'Reviews' },
               { id: 'inquiries', label: 'Inquiries' },
               { id: 'affiliates', label: 'Affiliates' },
-              { id: 'admins', label: 'Users & Roles' },
+              { id: 'users', label: 'Users & Wallets' },
+              { id: 'admins', label: 'Admins' },
               { id: 'logs', label: 'Logs' },
             ].map((t) => (
               <button
@@ -1112,6 +1137,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </button>
             ))}
           </div>
+
+          {/* DEDICATED TAB: USERS, DUAL WALLETS & USDT DEPOSIT APPROVALS */}
+          {activeTab === 'users' && settings && (
+            <AdminUsersPanel
+              token={token}
+              settings={settings}
+              onSettingsUpdated={(updated) => {
+                setSettings(updated);
+                onRefreshPublicData();
+              }}
+              onNotify={(msg, isErr) => {
+                if (isErr) {
+                  setSaveErrorMsg(msg);
+                } else {
+                  setSaveSuccessMsg(msg);
+                }
+              }}
+            />
+          )}
 
           {/* DEDICATED TAB: SECTION A - EMAIL MARKETING & CRM */}
           {activeTab === 'email_marketing' && settings && (
@@ -3539,6 +3583,57 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 />
               </div>
 
+              {/* How to Use / Access YouTube Video Link */}
+              <div className="space-y-2.5 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                    <PlayCircle className="w-4 h-4 text-[#FF7900]" />
+                    <span>How to Use / Access Video Link (YouTube)</span>
+                  </label>
+                  {editingProduct.tutorialVideoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingProduct({ ...editingProduct, tutorialVideoUrl: '' })}
+                      className="text-[11px] font-semibold text-red-600 hover:underline"
+                    >
+                      Remove Video
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={editingProduct.tutorialVideoUrl || ''}
+                  onChange={(e) => setEditingProduct({ ...editingProduct, tutorialVideoUrl: e.target.value })}
+                  placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Optional. Once you paste a valid YouTube link, a <strong>&ldquo;How to Use It&rdquo;</strong> button appears on this product so customers can watch the tutorial right on the site.
+                </p>
+                {editingProduct.tutorialVideoUrl?.trim() && (
+                  (() => {
+                    const previewEmbed = getYouTubeEmbedUrl(editingProduct.tutorialVideoUrl);
+                    return previewEmbed ? (
+                      <div className="rounded-xl overflow-hidden border border-slate-200 bg-black aspect-video max-w-md">
+                        <iframe
+                          src={previewEmbed}
+                          title="Product Tutorial Preview"
+                          className="w-full h-full border-0"
+                          allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          referrerPolicy="strict-origin-when-cross-origin"
+                          allowFullScreen
+                        />
+                      </div>
+                    ) : (
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium flex items-center gap-1.5">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>Please enter a valid YouTube link (watch, youtu.be, shorts, or embed URL).</span>
+                      </div>
+                    );
+                  })()
+                )}
+              </div>
+
               <div className="flex items-center gap-6 pt-2">
                 <label className="flex items-center gap-2 text-xs font-bold text-slate-700">
                   <input
@@ -3640,7 +3735,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <Shield className="w-5 h-5 text-[#FF7900]" />
                 <h3 className="text-lg font-black text-[#061B45]">Register User / Admin</h3>
               </div>
-              <button type="button" onClick={() => setShowRegisterAdminModal(false)}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRegisterAdminModal(false);
+                  setShowNewAdminPassword(false);
+                }}
+              >
                 <X className="w-5 h-5 text-slate-400" />
               </button>
             </div>
@@ -3777,7 +3878,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowRegisterAdminModal(false)}
+                  onClick={() => {
+                    setShowRegisterAdminModal(false);
+                    setShowNewAdminPassword(false);
+                  }}
                   className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200"
                 >
                   Cancel

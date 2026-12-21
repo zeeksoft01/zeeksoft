@@ -7,4 +7,5 @@ export { adminController } from './admin.controller';
 export { authController } from './auth.controller';
 export { emailMarketingController } from './emailMarketing.controller';
 export { deliveryController } from './delivery.controller';
+export { walletController } from './wallet.controller';
 

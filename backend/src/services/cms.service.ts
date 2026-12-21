@@ -65,6 +65,27 @@ export const cmsService = {
           typeof stripped.recurringCommissionsEnabled === 'boolean'
             ? stripped.recurringCommissionsEnabled
             : defaults.recurringCommissionsEnabled,
+        registrationBonusEnabled:
+          typeof stripped.registrationBonusEnabled === 'boolean'
+            ? stripped.registrationBonusEnabled
+            : true,
+        registrationBonusLocalNgn:
+          typeof stripped.registrationBonusLocalNgn === 'number' && !Number.isNaN(stripped.registrationBonusLocalNgn)
+            ? Math.max(0, stripped.registrationBonusLocalNgn)
+            : 500,
+        affiliateRegistrationCommissionEnabled:
+          typeof stripped.affiliateRegistrationCommissionEnabled === 'boolean'
+            ? stripped.affiliateRegistrationCommissionEnabled
+            : true,
+        affiliateRegistrationCommissionAmount:
+          typeof stripped.affiliateRegistrationCommissionAmount === 'number' &&
+          !Number.isNaN(stripped.affiliateRegistrationCommissionAmount)
+            ? Math.max(0, stripped.affiliateRegistrationCommissionAmount)
+            : 200,
+        requireAuthForStore:
+          typeof stripped.requireAuthForStore === 'boolean'
+            ? stripped.requireAuthForStore
+            : true,
         productCommissionRates: stripped.productCommissionRates || defaults.productCommissionRates,
         affiliateGuide: stripped.affiliateGuide
           ? {

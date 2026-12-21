@@ -3,6 +3,8 @@ import { ProductModel, SiteSettingsModel } from '../models';
 import { requireDatabaseConnection } from '../config/database';
 import { auditService } from './audit.service';
 import { uploadService } from './upload.service';
+import { ApiError } from '../utils/ApiError';
+import { getYouTubeWatchUrl, isValidYouTubeUrl } from '../utils/youtube';
 
 export const productService = {
   async getProducts(options?: {
@@ -94,6 +96,18 @@ export const productService = {
       computedPrice = Math.round(usdPrice * activeUsdRate);
     }
 
+    const rawVideo = typeof productFields.tutorialVideoUrl === 'string' ? productFields.tutorialVideoUrl.trim() : '';
+    let normalizedVideoUrl: string | undefined;
+    if (rawVideo) {
+      if (!isValidYouTubeUrl(rawVideo)) {
+        throw new ApiError(
+          400,
+          'Please enter a valid YouTube video URL (e.g. https://www.youtube.com/watch?v=... or https://youtu.be/...).'
+        );
+      }
+      normalizedVideoUrl = getYouTubeWatchUrl(rawVideo) || rawVideo;
+    }
+
     const count = await ProductModel.countDocuments();
     const newProduct: Product = {
       ...productFields,
@@ -103,6 +117,7 @@ export const productService = {
       ...(typeof commissionRateOverride === 'number'
         ? { commissionRateOverride }
         : {}),
+      ...(normalizedVideoUrl ? { tutorialVideoUrl: normalizedVideoUrl } : {}),
       image: resolvedImage,
       detailedDescription: productFields.detailedDescription?.trim() || productFields.shortDescription,
       id,
@@ -134,15 +149,43 @@ export const productService = {
     const existing = await this.getProductById(id);
     if (!existing) return null;
 
-    const { imageBase64, commissionRateOverride, usdPrice, ...restUpdates } = updates;
+    const { imageBase64, commissionRateOverride, usdPrice, tutorialVideoUrl, ...restUpdates } = updates as typeof updates & {
+      tutorialVideoUrl?: string | null;
+    };
     const setPayload: Record<string, unknown> = { ...restUpdates };
     const unsetPayload: Record<string, 1> = {};
 
-    if (imageBase64 || restUpdates.image) {
-      setPayload.image = await uploadService.resolveCloudinaryImageUrl(
-        imageBase64 || restUpdates.image || '',
-        { fileName: restUpdates.name || id, folder: 'products' }
-      );
+    if (tutorialVideoUrl === null || (typeof tutorialVideoUrl === 'string' && !tutorialVideoUrl.trim())) {
+      if (tutorialVideoUrl !== undefined) {
+        unsetPayload.tutorialVideoUrl = 1;
+      }
+    } else if (typeof tutorialVideoUrl === 'string' && tutorialVideoUrl.trim()) {
+      const cleanVideo = tutorialVideoUrl.trim();
+      if (!isValidYouTubeUrl(cleanVideo)) {
+        throw new ApiError(
+          400,
+          'Please enter a valid YouTube video URL (e.g. https://www.youtube.com/watch?v=... or https://youtu.be/...).'
+        );
+      }
+      setPayload.tutorialVideoUrl = getYouTubeWatchUrl(cleanVideo) || cleanVideo;
+    }
+
+    if (imageBase64) {
+      setPayload.image = await uploadService.resolveCloudinaryImageUrl(imageBase64, {
+        fileName: restUpdates.name || existing.name || existing.id,
+        folder: 'products',
+      });
+    } else if (typeof restUpdates.image === 'string') {
+      const nextImage = restUpdates.image.trim();
+      const prevImage = (existing.image || '').trim();
+      if (nextImage && nextImage !== prevImage) {
+        setPayload.image = await uploadService.resolveCloudinaryImageUrl(nextImage, {
+          fileName: restUpdates.name || existing.name || existing.id,
+          folder: 'products',
+        });
+      } else if (nextImage) {
+        setPayload.image = prevImage;
+      }
     }
 
     const nextCurrency =
@@ -167,17 +210,18 @@ export const productService = {
       unsetPayload.usdPrice = 1;
     }
 
+    const targetId = existing.id;
     if (commissionRateOverride === null) {
       unsetPayload.commissionRateOverride = 1;
       await SiteSettingsModel.updateOne(
         { key: 'site_settings' },
-        { $unset: { [`productCommissionRates.${id}`]: 1 } }
+        { $unset: { [`productCommissionRates.${targetId}`]: 1 } }
       );
     } else if (typeof commissionRateOverride === 'number' && !Number.isNaN(commissionRateOverride)) {
       setPayload.commissionRateOverride = commissionRateOverride;
       await SiteSettingsModel.updateOne(
         { key: 'site_settings' },
-        { $set: { [`productCommissionRates.${id}`]: commissionRateOverride } }
+        { $set: { [`productCommissionRates.${targetId}`]: commissionRateOverride } }
       );
     }
 
@@ -187,7 +231,7 @@ export const productService = {
     }
 
     const updated = await ProductModel.findOneAndUpdate(
-      { id },
+      { id: targetId },
       updateOp,
       { new: true, runValidators: true }
     ).lean();
@@ -209,7 +253,7 @@ export const productService = {
     );
 
     const updated = await ProductModel.findOneAndUpdate(
-      { id },
+      { id: existing.id },
       { $set: { image: upload.url } },
       { new: true, runValidators: true }
     ).lean();

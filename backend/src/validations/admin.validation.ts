@@ -170,6 +170,11 @@ export const updateSettingsSchema = z.object({
       recurringCommissionsEnabled: z.boolean().optional(),
       minWithdrawalAmount: z.number().min(0).max(100_000_000).optional(),
       referralCookieDays: z.number().int().min(1).max(3650).optional(),
+      registrationBonusEnabled: z.boolean().optional(),
+      registrationBonusLocalNgn: z.number().min(0).max(1_000_000).optional(),
+      affiliateRegistrationCommissionEnabled: z.boolean().optional(),
+      affiliateRegistrationCommissionAmount: z.number().min(0).max(1_000_000).optional(),
+      requireAuthForStore: z.boolean().optional(),
       affiliateGuide: z.record(z.string(), z.unknown()).optional(),
       postPaymentConfig: z
         .object({

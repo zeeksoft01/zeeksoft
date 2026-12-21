@@ -25,5 +25,7 @@ export { ProductDeliveryRecordModel } from './ProductDeliveryRecord.model';
 export { EmailImportHistoryModel } from './EmailImportHistory.model';
 export { PaymentTransactionModel } from './PaymentTransaction.model';
 export { AuthTokenModel } from './AuthToken.model';
+export { WalletTransactionModel } from './WalletTransaction.model';
+export { WalletDepositModel } from './WalletDeposit.model';
 
 

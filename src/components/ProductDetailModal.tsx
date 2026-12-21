@@ -11,9 +11,12 @@ import {
   ShoppingBag,
   UserPlus,
   BookOpen,
+  PlayCircle,
 } from 'lucide-react';
 import { Product, SiteSettings } from '../types';
 import { api } from '../api/client';
+import { isValidYouTubeUrl } from '../utils/youtube';
+import { VideoTutorialModal } from './VideoTutorialModal';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -35,6 +38,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   settings,
 }) => {
   const [liveProduct, setLiveProduct] = useState<Product | null>(product);
+  const [showVideoModal, setShowVideoModal] = useState(false);
 
   useEffect(() => {
     setLiveProduct(product);
@@ -58,6 +62,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const activeProduct = liveProduct || product;
   if (!activeProduct) return null;
 
+  const hasVideo = isValidYouTubeUrl(activeProduct.tutorialVideoUrl);
   const formattedPrice = activeProduct.price.toLocaleString('en-NG');
   const cleanNumber = settings.internationalWhatsApp.replace(/\D/g, '');
 
@@ -225,6 +230,17 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             </button>
           </div>
 
+          {hasVideo && (
+            <button
+              type="button"
+              onClick={() => setShowVideoModal(true)}
+              className="w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-extrabold text-[#061B45] bg-orange-50 hover:bg-orange-100 border border-orange-200 flex items-center justify-center gap-2 transition-colors"
+            >
+              <PlayCircle className="w-4 h-4 text-[#FF7900]" />
+              <span>How to Use It — Watch Tutorial Video</span>
+            </button>
+          )}
+
           {/* Prominent Affiliate CTA on Individual Product View */}
           {(onBecomeAffiliate || onOpenAffiliateGuide) && (
             <div className="bg-[#061B45] text-white rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-[#143977]">
@@ -283,6 +299,15 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           )}
         </div>
       </div>
+
+      {hasVideo && (
+        <VideoTutorialModal
+          isOpen={showVideoModal}
+          onClose={() => setShowVideoModal(false)}
+          title={activeProduct.name}
+          videoUrl={activeProduct.tutorialVideoUrl}
+        />
+      )}
     </div>
   );
 };

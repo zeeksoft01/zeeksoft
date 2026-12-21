@@ -15,10 +15,13 @@ import {
   ShoppingBag,
   Sparkles,
   UserPlus,
+  PlayCircle,
 } from 'lucide-react';
 import { Product, SiteSettings } from '../types';
 import { api } from '../api/client';
 import { copyTextSafe, getProductUrl } from '../utils/productUrl';
+import { getYouTubeEmbedUrl, isValidYouTubeUrl } from '../utils/youtube';
+import { VideoTutorialModal } from '../components/VideoTutorialModal';
 
 interface ProductDetailPageProps {
   product: Product;
@@ -47,6 +50,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 }) => {
   const [liveProduct, setLiveProduct] = useState<Product>(product);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [showVideoModal, setShowVideoModal] = useState(false);
 
   useEffect(() => {
     setLiveProduct(product);
@@ -68,6 +72,8 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   }, [product]);
 
   const activeProduct = liveProduct || product;
+  const hasVideo = isValidYouTubeUrl(activeProduct.tutorialVideoUrl);
+  const inlineEmbedUrl = hasVideo ? getYouTubeEmbedUrl(activeProduct.tutorialVideoUrl, false) : null;
   const formattedPrice = activeProduct.price.toLocaleString('en-NG');
   const shareUrl = getProductUrl(activeProduct);
 
@@ -310,6 +316,17 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   </button>
                 </div>
 
+                {hasVideo && (
+                  <button
+                    type="button"
+                    onClick={() => setShowVideoModal(true)}
+                    className="w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-extrabold text-[#061B45] bg-orange-50 hover:bg-orange-100 border border-orange-200 flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <PlayCircle className="w-4 h-4 text-[#FF7900]" />
+                    <span>How to Use It — Watch Tutorial Video</span>
+                  </button>
+                )}
+
                 {/* Unique Shareable Product URL Bar */}
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -345,13 +362,36 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
         {/* Detailed Overview & Activation Notice */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mt-8">
-          <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-3">
-            <h2 className="text-lg sm:text-xl font-black text-[#061B45]">
-              Overview & Key Capabilities
-            </h2>
-            <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
-              {activeProduct.detailedDescription || activeProduct.shortDescription}
-            </p>
+          <div className="lg:col-span-7 space-y-6">
+            <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-3">
+              <h2 className="text-lg sm:text-xl font-black text-[#061B45]">
+                Overview & Key Capabilities
+              </h2>
+              <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+                {activeProduct.detailedDescription || activeProduct.shortDescription}
+              </p>
+            </div>
+
+            {inlineEmbedUrl && (
+              <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-lg sm:text-xl font-black text-[#061B45] flex items-center gap-2">
+                    <PlayCircle className="w-5 h-5 text-[#FF7900]" />
+                    <span>How to Use & Access {activeProduct.name}</span>
+                  </h2>
+                </div>
+                <div className="rounded-2xl overflow-hidden border border-slate-200 bg-black aspect-video">
+                  <iframe
+                    src={inlineEmbedUrl}
+                    title={`How to use ${activeProduct.name}`}
+                    className="w-full h-full border-0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    allowFullScreen
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="lg:col-span-5 space-y-6">
@@ -461,6 +501,15 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
           </div>
         )}
       </section>
+
+      {hasVideo && (
+        <VideoTutorialModal
+          isOpen={showVideoModal}
+          onClose={() => setShowVideoModal(false)}
+          title={activeProduct.name}
+          videoUrl={activeProduct.tutorialVideoUrl}
+        />
+      )}
     </div>
   );
 };

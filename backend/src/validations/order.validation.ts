@@ -6,6 +6,8 @@ const paymentMethodEnum = z.enum([
   'USDT',
   'Bybit',
   'Binance',
+  'Local Wallet',
+  'USD Wallet',
 ]);
 
 export const createOrderSchema = z.object({

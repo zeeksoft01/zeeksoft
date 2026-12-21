@@ -32,6 +32,8 @@ interface HomePageProps {
   onAddToCart?: (product: Product) => void;
   onOpenAffiliate?: () => void;
   onOpenAffiliateGuide?: () => void;
+  onCreateAccount?: () => void;
+  isAuthenticated?: boolean;
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
@@ -48,6 +50,8 @@ export const HomePage: React.FC<HomePageProps> = ({
   onAddToCart,
   onOpenAffiliate,
   onOpenAffiliateGuide,
+  onCreateAccount,
+  isAuthenticated = false,
 }) => {
   const featuredProducts = products.filter((p) => p.isFeatured).slice(0, 8);
   const guideButtonLabel =
@@ -65,6 +69,37 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* 2. Interactive Trust & Benefits Section */}
       <BenefitsSection cards={benefitCards} />
+
+      {/* 2B. Create Account Callout (shown to signed-out visitors) */}
+      {!isAuthenticated && onCreateAccount && (
+        <section className="py-10 bg-[#F8FAFC] border-y border-slate-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+              <div className="space-y-1.5 max-w-2xl">
+                <span className="text-[11px] font-extrabold uppercase tracking-widest text-[#FF7900] block">
+                  Get Started Free
+                </span>
+                <h2 className="text-xl sm:text-2xl font-black text-[#061B45] tracking-tight">
+                  Create Your Zeek Softwares Account
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  Track your orders, access verified software deliveries, manage your wallet balance, and unlock affiliate earnings from one secure portal.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={onCreateAccount}
+                  className="btn-zeek-orange px-6 py-3.5 rounded-xl text-xs sm:text-sm font-extrabold uppercase tracking-wider inline-flex items-center gap-2 whitespace-nowrap shadow-md"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Create Account</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* 3. Revolution-Style Product Slider */}
       <ProductCarousel
@@ -168,17 +203,28 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenAffiliate?.()}
-                    className="btn-zeek-orange px-6 sm:px-7 py-3.5 sm:py-4 rounded-xl text-xs sm:text-sm font-extrabold uppercase tracking-wider inline-flex items-center gap-2.5 shadow-xl"
+                    className="btn-zeek-orange px-6 sm:px-7 py-3.5 sm:py-4 rounded-xl text-xs sm:text-sm font-extrabold uppercase tracking-wider inline-flex items-center gap-2.5 shadow-xl whitespace-nowrap"
                   >
                     <UserPlus className="w-4 h-4" />
                     <span>Become an Affiliate</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
 
+                  {!isAuthenticated && onCreateAccount && (
+                    <button
+                      type="button"
+                      onClick={onCreateAccount}
+                      className="px-5 sm:px-6 py-3.5 sm:py-4 rounded-xl text-xs sm:text-sm font-extrabold uppercase tracking-wider bg-white text-[#061B45] hover:bg-slate-100 inline-flex items-center gap-2 transition-colors whitespace-nowrap shadow-lg"
+                    >
+                      <UserPlus className="w-4 h-4 text-[#FF7900]" />
+                      <span>Create Account</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => onOpenAffiliateGuide?.()}
-                    className="px-5 sm:px-6 py-3.5 sm:py-4 rounded-xl text-xs sm:text-sm font-bold bg-white/10 hover:bg-white/20 text-white border border-white/25 inline-flex items-center gap-2 transition-colors"
+                    className="px-5 sm:px-6 py-3.5 sm:py-4 rounded-xl text-xs sm:text-sm font-bold bg-white/10 hover:bg-white/20 text-white border border-white/25 inline-flex items-center gap-2 transition-colors whitespace-nowrap"
                   >
                     <BookOpen className="w-4 h-4 text-[#FF9200]" />
                     <span>{guideButtonLabel}</span>

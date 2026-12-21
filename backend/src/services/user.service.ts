@@ -19,6 +19,8 @@ import { signAuthToken } from '../middlewares/auth.middleware';
 import { emailContactService } from './emailContact.service';
 import { emailService, getPublicAppUrl } from './email.service';
 import { safeTimingEqual } from '../utils/security';
+import { getCountryConfig, roundMoney } from '../utils/currency';
+import { walletService } from './wallet.service';
 
 const sha256Hex = (value: string): string =>
   crypto.createHash('sha256').update(value).digest('hex');
@@ -61,6 +63,14 @@ export const sanitizeUser = (
     status: safe.status,
     isVerified: Boolean(safe.isVerified),
     isActive: safe.isActive !== false && safe.status === 'active',
+    countryCode: safe.countryCode || 'NG',
+    localCurrency: safe.localCurrency || getCountryConfig(safe.countryCode || 'NG').currency,
+    localWalletBalance: roundMoney(safe.localWalletBalance || 0),
+    usdWalletBalance: roundMoney(safe.usdWalletBalance || 0),
+    registrationBonusClaimed: Boolean(safe.registrationBonusClaimed),
+    referredByAffiliateId: safe.referredByAffiliateId || '',
+    referredByCode: safe.referredByCode || '',
+    registrationCommissionAwarded: Boolean(safe.registrationCommissionAwarded),
     createdBy: safe.createdBy || '',
     verifiedBy: safe.verifiedBy || '',
     verifiedAt: safe.verifiedAt || '',
@@ -373,6 +383,8 @@ export const userService = {
     phone?: string;
     password: string;
     role?: 'affiliate' | 'user';
+    countryCode?: string;
+    referralCode?: string;
     profilePicture?: string;
     bankName?: string;
     accountNumber?: string;
@@ -390,26 +402,47 @@ export const userService = {
     const cleanEmail = input.email.trim().toLowerCase();
     const existing = await UserModel.findOne({ email: cleanEmail }).lean();
 
-    if (input.role === 'user') {
-      throw new ApiError(
-        400,
-        'Standard user registration is not active yet. Please register via Become Affiliate.'
-      );
-    }
     if ((input.role as string) === 'admin') {
       throw new ApiError(400, 'Admin accounts cannot be self-registered.');
     }
 
+    const assignedRole: 'user' | 'affiliate' = input.role === 'affiliate' ? 'affiliate' : 'user';
     const cleanName = input.fullName.trim();
     if (!cleanName) {
       throw new ApiError(400, 'Full name is required.');
+    }
+
+    const countryCfg = getCountryConfig(input.countryCode || 'NG');
+
+    // Resolve affiliate referral code safely (block self-referral by email)
+    let referredByAffiliateId = '';
+    let referredByCode = '';
+    if (input.referralCode && input.referralCode.trim()) {
+      const codeUpper = input.referralCode.trim().toUpperCase();
+      const affRec = await AffiliateModel.findOne({ referralCode: codeUpper }).lean();
+      if (affRec) {
+        const refUser = await UserModel.findById(affRec.userId).lean();
+        if (
+          refUser &&
+          refUser.status === 'active' &&
+          refUser.isVerified &&
+          refUser.email.trim().toLowerCase() !== cleanEmail
+        ) {
+          referredByAffiliateId = String(affRec._id);
+          referredByCode = affRec.referralCode;
+        }
+      }
     }
 
     const now = new Date().toISOString();
     let userDocToVerify: Omit<SystemUser, '_id'> & { _id: unknown };
 
     if (existing) {
-      if (existing.role === 'affiliate' && !existing.isVerified && existing.status === 'pending') {
+      if (
+        (existing.role === 'affiliate' || existing.role === 'user') &&
+        !existing.isVerified &&
+        existing.status === 'pending'
+      ) {
         const refreshed = await UserModel.findByIdAndUpdate(
           existing._id,
           {
@@ -418,6 +451,13 @@ export const userService = {
               name: cleanName,
               phone: (input.phone || existing.phone || '').trim(),
               passwordHash: hashUserPassword(input.password),
+              countryCode: countryCfg.countryCode,
+              localCurrency: countryCfg.currency,
+              ...(existing.referredByAffiliateId
+                ? {}
+                : referredByAffiliateId
+                ? { referredByAffiliateId, referredByCode }
+                : {}),
               ...(input.profilePicture ? { profilePicture: input.profilePicture } : {}),
               updatedAt: now,
             },
@@ -436,10 +476,18 @@ export const userService = {
         phone: (input.phone || '').trim(),
         passwordHash: hashUserPassword(input.password),
         profilePicture: input.profilePicture,
-        role: 'affiliate',
+        role: assignedRole,
         status: 'pending',
         isVerified: false,
         isActive: false,
+        countryCode: countryCfg.countryCode,
+        localCurrency: countryCfg.currency,
+        localWalletBalance: 0,
+        usdWalletBalance: 0,
+        registrationBonusClaimed: false,
+        referredByAffiliateId,
+        referredByCode,
+        registrationCommissionAwarded: false,
         createdBy: 'Self Registration',
         verifiedBy: 'Pending Email Verification',
         verifiedAt: '',
@@ -451,12 +499,15 @@ export const userService = {
     }
 
     const userIdStr = String(userDocToVerify._id);
-    const affRecord = await this.ensureAffiliateProfile(userIdStr, {
-      bankName: input.bankName,
-      accountNumber: input.accountNumber,
-      accountName: input.accountName,
-    });
-    const affiliateDto = composeAffiliateDto(affRecord, userDocToVerify);
+    let affiliateDto: Affiliate | null = null;
+    if (userDocToVerify.role === 'affiliate') {
+      const affRecord = await this.ensureAffiliateProfile(userIdStr, {
+        bankName: input.bankName,
+        accountNumber: input.accountNumber,
+        accountName: input.accountName,
+      });
+      affiliateDto = composeAffiliateDto(affRecord, userDocToVerify);
+    }
 
     // Issue single-use 20-minute email verification code (invalidate prior unused codes for this email)
     const code = generateSixDigitCode();
@@ -492,18 +543,21 @@ export const userService = {
         email: cleanEmail,
         fullName: cleanName,
         whatsApp: input.phone,
-        source: 'affiliate_registration',
-        categories: ['Affiliates', 'Newly Registered Affiliates'],
+        source: assignedRole === 'affiliate' ? 'affiliate_registration' : 'customer_registration',
+        categories:
+          assignedRole === 'affiliate'
+            ? ['Affiliates', 'Newly Registered Affiliates']
+            : ['New Customers'],
         userId: userIdStr,
-        affiliateId: affiliateDto._id,
+        ...(affiliateDto ? { affiliateId: affiliateDto._id } : {}),
         explicitOptIn: Boolean(input.marketingConsent),
         consentSource: input.marketingConsent ? 'registration_opt_in' : undefined,
       })
       .catch(console.error);
 
     await auditService.addLog(
-      'Affiliate Verification Code Sent',
-      `Pending affiliate verification created for ${cleanEmail} (User ID: ${userIdStr})`,
+      assignedRole === 'affiliate' ? 'Affiliate Verification Code Sent' : 'Customer Verification Code Sent',
+      `Pending ${assignedRole} verification created for ${cleanEmail} (Country: ${countryCfg.countryCode}/${countryCfg.currency}${referredByCode ? `, Ref: ${referredByCode}` : ''})`,
       'System'
     );
 
@@ -522,7 +576,13 @@ export const userService = {
   ): Promise<{
     token: string;
     user: Omit<SystemUser, 'passwordHash'>;
-    affiliate: Affiliate;
+    affiliate: Affiliate | null;
+    bonusGranted?: {
+      granted: boolean;
+      localBonus?: number;
+      localCurrency?: string;
+      usdBonus?: number;
+    };
   }> {
     requireDatabaseConnection();
     const cleanEmail = email.trim().toLowerCase();
@@ -530,8 +590,8 @@ export const userService = {
     const now = new Date().toISOString();
 
     const userDoc = await UserModel.findOne({ email: cleanEmail }).lean();
-    if (!userDoc || userDoc.role !== 'affiliate') {
-      throw new ApiError(404, 'No affiliate registration found for that email address.');
+    if (!userDoc || (userDoc.role !== 'affiliate' && userDoc.role !== 'user')) {
+      throw new ApiError(404, 'No registration found for that email address.');
     }
     if (userDoc.status === 'suspended' || userDoc.status === 'disabled') {
       throw new ApiError(403, `Your account is "${userDoc.status}" and cannot be verified.`);
@@ -614,21 +674,39 @@ export const userService = {
       { new: true }
     ).lean();
 
-    const cleanUser = sanitizeUser(updatedUserDoc!);
-    const affRecord = await this.ensureAffiliateProfile(cleanUser._id);
-    const affiliateDto = composeAffiliateDto(affRecord, cleanUser);
+    const userIdStr = String(updatedUserDoc!._id);
 
-    emailService
-      .sendAffiliateActivatedEmail({
-        fullName: cleanUser.fullName,
-        email: cleanUser.email,
-        referralCode: affiliateDto.referralCode,
-      })
-      .catch(console.error);
+    // Atomically award one-time registration welcome bonus (Local + USD equivalent)
+    const bonusGranted = await walletService.grantRegistrationBonus(userIdStr).catch((err) => {
+      console.error('[UserService] Registration bonus grant failed:', err);
+      return { granted: false };
+    });
+
+    // Atomically award affiliate registration referral commission (withdrawable affiliate wallet)
+    await walletService.awardAffiliateRegistrationCommission(userIdStr).catch((err) => {
+      console.error('[UserService] Affiliate registration commission failed:', err);
+    });
+
+    // Refresh user doc so returned wallet balances reflect the granted bonus immediately
+    const finalUserDoc = (await UserModel.findById(userDoc._id).lean()) || updatedUserDoc!;
+    const cleanUser = sanitizeUser(finalUserDoc);
+
+    let affiliateDto: Affiliate | null = null;
+    if (cleanUser.role === 'affiliate') {
+      const affRecord = await this.ensureAffiliateProfile(cleanUser._id);
+      affiliateDto = composeAffiliateDto(affRecord, cleanUser);
+      emailService
+        .sendAffiliateActivatedEmail({
+          fullName: cleanUser.fullName,
+          email: cleanUser.email,
+          referralCode: affiliateDto.referralCode,
+        })
+        .catch(console.error);
+    }
 
     await auditService.addLog(
-      'Affiliate Email Verified',
-      `Affiliate ${cleanEmail} (${cleanUser._id}) confirmed email ownership and activated account`,
+      cleanUser.role === 'affiliate' ? 'Affiliate Email Verified' : 'Customer Email Verified',
+      `User ${cleanEmail} (${cleanUser._id}) confirmed email ownership and activated account`,
       cleanEmail
     );
 
@@ -644,6 +722,7 @@ export const userService = {
       token,
       user: cleanUser,
       affiliate: affiliateDto,
+      bonusGranted,
     };
   },
 
@@ -654,8 +733,8 @@ export const userService = {
     const cleanEmail = email.trim().toLowerCase();
     const userDoc = await UserModel.findOne({ email: cleanEmail }).lean();
 
-    if (!userDoc || userDoc.role !== 'affiliate') {
-      throw new ApiError(404, 'No affiliate account found for that email address.');
+    if (!userDoc || (userDoc.role !== 'affiliate' && userDoc.role !== 'user')) {
+      throw new ApiError(404, 'No registered account found for that email address.');
     }
     if (userDoc.isVerified && userDoc.status === 'active') {
       throw new ApiError(400, 'This email address is already verified. Please sign in.');
@@ -924,10 +1003,13 @@ export const userService = {
       throw new ApiError(401, 'Invalid email or password.');
     }
 
-    if (doc.role === 'affiliate' && (doc.isVerified !== true || doc.status === 'pending')) {
+    if (
+      (doc.role === 'affiliate' || doc.role === 'user') &&
+      (doc.isVerified !== true || doc.status === 'pending')
+    ) {
       throw new ApiError(
         403,
-        'Your affiliate email is not verified yet. Please enter the verification code sent to your email.',
+        'Your email address is not verified yet. Please enter the verification code sent to your email.',
         { requiresVerification: true, email: cleanEmail }
       );
     }

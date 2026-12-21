@@ -19,6 +19,8 @@ export const authController = {
       phone?: string;
       password: string;
       role?: 'affiliate' | 'user';
+      countryCode?: string;
+      referralCode?: string;
       bankName?: string;
       accountNumber?: string;
       accountName?: string;
@@ -38,14 +40,15 @@ export const authController = {
       profilePicture: resolvedProfilePicture,
     });
 
+    const isAffiliate = result.user.role === 'affiliate';
     res.status(201).json({
       success: true,
       requiresVerification: result.requiresVerification,
       email: result.email,
       emailSent: result.emailSent,
       message: result.emailSent
-        ? `Verification code sent to ${result.email}. Enter the 6-digit code to activate your affiliate account.`
-        : `Account registered for ${result.email}. Enter the verification code sent to your email to activate affiliate access.`,
+        ? `Verification code sent to ${result.email}. Enter the 6-digit code to activate your ${isAffiliate ? 'affiliate ' : ''}account.`
+        : `Account registered for ${result.email}. Enter the verification code sent to your email to activate your account.`,
       user: result.user,
       affiliate: result.affiliate,
     });
@@ -56,10 +59,13 @@ export const authController = {
     const result = await userService.verifyAffiliateEmailCode(email, code);
     res.json({
       success: true,
-      message: 'Email verified successfully! Your affiliate account is now active.',
+      message: result.bonusGranted?.granted
+        ? `Email verified! Welcome bonus credited to your Local and USD shopping wallets.`
+        : 'Email verified successfully! Your account is now active.',
       token: result.token,
       user: result.user,
       affiliate: result.affiliate,
+      bonusGranted: result.bonusGranted,
     });
   }),
 

@@ -14,6 +14,7 @@ const affiliateLedgerSchema = new Schema<AffiliateLedgerEntry>(
         'withdrawal_declined_refund',
         'admin_credit',
         'admin_debit',
+        'wallet_deposit',
       ],
       required: true,
     },

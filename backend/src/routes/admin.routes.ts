@@ -8,6 +8,7 @@ import {
   productIdParamSchema,
   registerAdminSchema,
   replyInquirySchema,
+  reviewWalletDepositSchema,
   updateAdminOrderSchema,
   updateAdminUserSchema,
   updateCmsSchema,
@@ -84,8 +85,17 @@ router.patch(
 
 // Admin User Accounts Management (only authenticated verified admins can register/verify/manage admins)
 router.get('/admin/users', adminController.getAdminUsers);
+router.get('/admin/users/:id/dashboard', validate(adminUserIdParamSchema), adminController.getUserDashboardById);
 router.post('/admin/users', validate(registerAdminSchema), adminController.registerAdminUser);
 router.patch('/admin/users/:id', validate(updateAdminUserSchema), adminController.updateAdminUser);
 router.delete('/admin/users/:id', validate(adminUserIdParamSchema), adminController.deleteAdminUser);
+
+// Admin Dual Wallet Deposits Management
+router.get('/admin/wallet-deposits', adminController.getWalletDeposits);
+router.post(
+  '/admin/wallet-deposits/:depositId/review',
+  validate(reviewWalletDepositSchema),
+  adminController.reviewWalletDeposit
+);
 
 export default router;

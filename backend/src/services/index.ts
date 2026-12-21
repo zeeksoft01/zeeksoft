@@ -11,4 +11,5 @@ export { userService } from './user.service';
 export { emailContactService } from './emailContact.service';
 export { emailMarketingService } from './emailMarketing.service';
 export { deliveryService } from './delivery.service';
+export { walletService } from './wallet.service';
 

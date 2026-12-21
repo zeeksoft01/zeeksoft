@@ -17,6 +17,7 @@ export interface Product {
   displayOrder?: number;
   commissionRateOverride?: number;
   deliveryConfig?: ProductDeliveryConfig;
+  tutorialVideoUrl?: string;
 }
 
 export type DestinationType = 'whatsapp' | 'custom_url' | 'digital_download';
@@ -127,10 +128,13 @@ export type PaymentMethod =
   | 'Direct Bank Transfer'
   | 'USDT'
   | 'Bybit'
-  | 'Binance';
+  | 'Binance'
+  | 'Local Wallet'
+  | 'USD Wallet';
 
 export interface Order {
   id: string;
+  userId?: string;
   customerName: string;
   customerEmail: string;
   customerWhatsApp: string;
@@ -143,6 +147,9 @@ export interface Order {
   transactionHash?: string;
   proofNote?: string;
   proofImage?: string;
+  walletCurrency?: string;
+  walletAmountCharged?: number;
+  exchangeRateUsed?: number;
   verifiedBy?: string;
   verifiedAt?: string;
   fulfillmentNotes?: string;
@@ -238,6 +245,11 @@ export interface SiteSettings {
   recurringCommissionsEnabled: boolean;
   minWithdrawalAmount: number;
   referralCookieDays: number;
+  registrationBonusEnabled?: boolean;
+  registrationBonusLocalNgn?: number;
+  affiliateRegistrationCommissionEnabled?: boolean;
+  affiliateRegistrationCommissionAmount?: number;
+  requireAuthForStore?: boolean;
   affiliateGuide?: AffiliateGuideConfig;
   postPaymentConfig?: PostPaymentConfig;
   emailBranding?: EmailBrandingConfig;
@@ -346,6 +358,8 @@ export interface AffiliateCommission {
   id: string;
   affiliateId: string;
   orderId: string;
+  type?: 'purchase' | 'registration';
+  referredUserId?: string;
   productId: string;
   productName: string;
   productDuration: string;
@@ -353,6 +367,8 @@ export interface AffiliateCommission {
   commissionRate: number;
   commissionAmount: number;
   status: 'eligible' | 'pending' | 'reversed';
+  unlockedAt?: string;
+  unlockedReason?: 'wallet_funded' | 'product_purchased';
   createdAt: string;
 }
 
@@ -391,7 +407,8 @@ export interface AffiliateLedgerEntry {
     | 'withdrawal_success'
     | 'withdrawal_declined_refund'
     | 'admin_credit'
-    | 'admin_debit';
+    | 'admin_debit'
+    | 'wallet_deposit';
   amount: number;
   referenceId?: string;
   description: string;
@@ -416,6 +433,14 @@ export interface SystemUser {
   status: UserStatus;
   isVerified: boolean;
   isActive: boolean;
+  countryCode?: string;
+  localCurrency?: string;
+  localWalletBalance?: number;
+  usdWalletBalance?: number;
+  registrationBonusClaimed?: boolean;
+  referredByAffiliateId?: string;
+  referredByCode?: string;
+  registrationCommissionAwarded?: boolean;
   createdBy?: string;
   verifiedBy?: string;
   verifiedAt?: string;
@@ -669,7 +694,8 @@ export interface AffiliateActivityItem {
     | 'withdrawal_paid'
     | 'withdrawal_declined'
     | 'account_verified'
-    | 'balance_adjustment';
+    | 'balance_adjustment'
+    | 'wallet_deposit';
   title: string;
   description: string;
   amount?: number;
@@ -691,6 +717,7 @@ export interface AffiliateDashboardAnalytics {
   metrics: {
     walletBalance: number;
     reservedBalance: number;
+    lockedReferralBalance?: number;
     allTimeEarnings: number;
     allTimeWithdrawn: number;
     periodCommissionTotal: number;
@@ -766,5 +793,93 @@ export interface AdminAffiliateAnalytics {
   commissions: AffiliateCommission[];
 }
 
+export type WalletType = 'local' | 'usd';
+export type WalletTransactionType =
+  | 'paystack_deposit'
+  | 'usdt_deposit'
+  | 'registration_bonus'
+  | 'order_purchase'
+  | 'admin_credit'
+  | 'admin_debit'
+  | 'refund';
 
+export interface WalletTransaction {
+  id: string;
+  userId: string;
+  walletType: WalletType;
+  currency: string;
+  type: WalletTransactionType;
+  amount: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  reference?: string;
+  orderId?: string;
+  depositId?: string;
+  description: string;
+  status: 'completed' | 'pending' | 'rejected';
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
 
+export interface WalletDeposit {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  walletType: WalletType;
+  method: 'paystack' | 'usdt';
+  currency: string;
+  amount: number;
+  usdAmount?: number;
+  exchangeRateUsed?: number;
+  network?: string;
+  walletAddress?: string;
+  reference?: string;
+  transactionHash?: string;
+  proofImageUrl?: string;
+  proofNote?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string;
+  verifiedVia?: 'webhook' | 'callback' | 'simulation' | 'admin';
+  reviewedBy?: string;
+  reviewedAt?: string;
+  walletTransactionId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WalletSummary {
+  countryCode: string;
+  countryName: string;
+  localCurrency: string;
+  localSymbol: string;
+  localWalletBalance: number;
+  usdWalletBalance: number;
+  paystackSupported: boolean;
+  usdNgnRate: number;
+  usdtNgnRate: number;
+  localPerUsdRate: number;
+  registrationBonusClaimed: boolean;
+}
+
+export interface CustomerDashboardData {
+  user: Omit<SystemUser, 'passwordHash'>;
+  wallet: WalletSummary;
+  transactions: WalletTransaction[];
+  deposits: WalletDeposit[];
+  orders: Order[];
+  deliveries: ProductDeliveryRecord[];
+  affiliate: Affiliate | null;
+  settings: {
+    usdtEnabled: boolean;
+    usdtNetworks: Array<{ network: string; address: string; memo?: string }>;
+    usdtNgnRate: number;
+    usdNgnRate: number;
+    paystackEnabled: boolean;
+    paystackMode: 'test' | 'live';
+    registrationBonusEnabled: boolean;
+    registrationBonusLocalNgn: number;
+  };
+}
+
+export interface AdminUserDetailData extends CustomerDashboardData {}

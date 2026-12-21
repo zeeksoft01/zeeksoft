@@ -37,6 +37,11 @@ import {
   PayoutFilter,
   AffiliateDashboardAnalytics,
   AdminAffiliateAnalytics,
+  CustomerDashboardData,
+  AdminUserDetailData,
+  WalletDeposit,
+  WalletSummary,
+  WalletType,
 } from '../types';
 
 export class ApiRequestError extends Error {
@@ -361,6 +366,8 @@ export const api = {
     phone?: string;
     password: string;
     role?: 'affiliate' | 'user';
+    countryCode?: string;
+    referralCode?: string;
     bankName?: string;
     accountNumber?: string;
     accountName?: string;
@@ -399,6 +406,12 @@ export const api = {
     token: string;
     user: SystemUser;
     affiliate: Affiliate | null;
+    bonusGranted?: {
+      granted: boolean;
+      localBonus?: number;
+      localCurrency?: string;
+      usdBonus?: number;
+    };
     message?: string;
   }> {
     const res = await apiFetch(apiUrl('/api/auth/verify-email'), {
@@ -621,6 +634,56 @@ export const api = {
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || 'Failed to submit withdrawal request');
     return json.withdrawal;
+  },
+
+  async initializeWalletFunding(
+    token: string,
+    amount: number
+  ): Promise<{
+    success: boolean;
+    status: boolean;
+    authorizationUrl: string;
+    accessCode: string;
+    reference: string;
+    amount: number;
+    mode: string;
+    note?: string;
+  }> {
+    const res = await apiFetch(apiUrl('/api/affiliates/wallet/fund'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ amount }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.status) {
+      throw new Error(json.error || json.message || 'Failed to initialize wallet funding');
+    }
+    return json;
+  },
+
+  async verifyWalletFunding(
+    token: string,
+    reference: string
+  ): Promise<{
+    success: boolean;
+    status: boolean;
+    alreadyProcessed?: boolean;
+    transaction?: PaymentTransaction;
+    affiliate?: Affiliate;
+    message?: string;
+  }> {
+    const res = await apiFetch(
+      apiUrl(`/api/affiliates/wallet/verify/${encodeURIComponent(reference)}`),
+      {
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Wallet funding verification failed');
+    return json;
   },
 
   // Admin
@@ -1836,6 +1899,190 @@ export const api = {
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || 'Retry failed');
+    return json;
+  },
+
+  // --- Dual Shopping Wallet & Customer Dashboard ---
+  async getWalletSummary(token: string): Promise<WalletSummary> {
+    const res = await apiFetch(apiUrl('/api/wallet/me'), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Failed to load wallet summary');
+    return json.wallet;
+  },
+
+  async getCustomerDashboard(token: string): Promise<CustomerDashboardData> {
+    const res = await apiFetch(apiUrl('/api/wallet/dashboard'), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Failed to load customer dashboard');
+    return json;
+  },
+
+  async updateCustomerProfile(
+    token: string,
+    data: { fullName?: string; phone?: string; countryCode?: string }
+  ): Promise<{ user: SystemUser; message?: string }> {
+    const res = await apiFetch(apiUrl('/api/wallet/profile'), {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(data),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Failed to update profile');
+    return json;
+  },
+
+  async initializeLocalWalletFunding(
+    token: string,
+    amount: number,
+    callbackUrl?: string
+  ): Promise<{
+    status: boolean;
+    authorizationUrl: string;
+    accessCode: string;
+    reference: string;
+    depositId: string;
+    amount: number;
+    currency: string;
+    mode: string;
+    note?: string;
+  }> {
+    const res = await apiFetch(apiUrl('/api/wallet/fund/local'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ amount, callbackUrl }),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Failed to initialize local wallet funding');
+    return json;
+  },
+
+  async verifyLocalWalletFunding(
+    token: string,
+    reference: string
+  ): Promise<{
+    status: boolean;
+    alreadyProcessed?: boolean;
+    deposit?: WalletDeposit;
+    walletBalance?: number;
+    message?: string;
+  }> {
+    const res = await apiFetch(apiUrl(`/api/wallet/verify/local/${encodeURIComponent(reference)}`), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Failed to verify local wallet deposit');
+    return json;
+  },
+
+  async submitUsdtWalletDeposit(
+    token: string,
+    data: {
+      usdAmount: number;
+      network: string;
+      transactionHash: string;
+      proofImageBase64?: string;
+      proofNote?: string;
+    }
+  ): Promise<{ deposit: WalletDeposit; message?: string }> {
+    const res = await apiFetch(apiUrl('/api/wallet/fund/usdt'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(data),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Failed to submit USDT deposit proof');
+    return json;
+  },
+
+  async purchaseWithWallet(
+    token: string,
+    data: {
+      items: Array<{ productId: string; quantity: number }>;
+      walletType: WalletType;
+      customerName?: string;
+      customerWhatsApp?: string;
+      proofNote?: string;
+      referralCode?: string;
+      marketingConsent?: boolean;
+    }
+  ): Promise<{
+    order: Order;
+    walletBalance: number;
+    walletCurrency: string;
+    walletAmountCharged: number;
+    exchangeRateUsed: number;
+    message?: string;
+  }> {
+    const res = await apiFetch(apiUrl('/api/wallet/purchase'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(data),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Wallet purchase failed');
+    return json;
+  },
+
+  // --- Admin Wallet Deposits & Customer Dashboard Inspection ---
+  async getAdminWalletDeposits(
+    token: string,
+    filters?: { status?: string; method?: string }
+  ): Promise<WalletDeposit[]> {
+    const params = new URLSearchParams();
+    if (filters?.status) params.set('status', filters.status);
+    if (filters?.method) params.set('method', filters.method);
+    const qs = params.toString();
+    const res = await apiFetch(apiUrl(`/api/admin/wallet-deposits${qs ? `?${qs}` : ''}`), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Failed to load wallet deposits');
+    return json.deposits || [];
+  },
+
+  async reviewAdminWalletDeposit(
+    token: string,
+    depositId: string,
+    data: { action: 'approve' | 'reject'; rejectionReason?: string }
+  ): Promise<{ deposit: WalletDeposit; message?: string }> {
+    const res = await apiFetch(
+      apiUrl(`/api/admin/wallet-deposits/${encodeURIComponent(depositId)}/review`),
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(data),
+      }
+    );
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Failed to review deposit');
+    return json;
+  },
+
+  async getAdminUserDashboard(token: string, userId: string): Promise<AdminUserDetailData> {
+    const res = await apiFetch(apiUrl(`/api/admin/users/${encodeURIComponent(userId)}/dashboard`), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Failed to load user dashboard');
     return json;
   },
 };

@@ -9,6 +9,7 @@ import { OrderLookupModal } from './components/OrderLookupModal';
 import { CartModal, CartItem } from './components/CartModal';
 import { PaystackTestModal } from './components/PaystackTestModal';
 import { AuthPortalModal, AuthPortalViewMode } from './components/AuthPortalModal';
+import { CustomerDashboardView } from './components/CustomerDashboardView';
 import { HomePage } from './pages/HomePage';
 import { ProductsPage } from './pages/ProductsPage';
 import { AboutPage } from './pages/AboutPage';
@@ -61,8 +62,9 @@ export default function App() {
   const [isLookupOpen, setIsLookupOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [isCustomerDashboardOpen, setIsCustomerDashboardOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<AuthPortalViewMode>('login');
-  const [authRegisterRole, setAuthRegisterRole] = useState<'affiliate' | 'user'>('affiliate');
+  const [authRegisterRole, setAuthRegisterRole] = useState<'affiliate' | 'user'>('user');
   const [resetDeepLink, setResetDeepLink] = useState<{ email: string; token: string } | null>(
     null
   );
@@ -104,6 +106,7 @@ export default function App() {
     setAuthToken(null);
     setAuthUser(null);
     setIsAdminOpen(false);
+    setIsCustomerDashboardOpen(false);
     try {
       localStorage.removeItem('zeek_auth_token');
       localStorage.removeItem('zeek_auth_user');
@@ -154,6 +157,8 @@ export default function App() {
     message: string;
     order?: Order;
     transaction?: PaymentTransaction;
+    isWalletDeposit?: boolean;
+    newBalance?: number;
   } | null>(null);
 
   // Load Bootstrap Store Data
@@ -256,10 +261,113 @@ export default function App() {
     }
 
     const txRef = urlParams.get('reference') || urlParams.get('trxref') || '';
-    if (path === '/paystack-test-checkout' && txRef) {
+    const isLocalWalletRef = txRef.startsWith('ZEEK-LTOP-') || urlParams.get('type') === 'local_wallet';
+    const isWalletRef = txRef.startsWith('ZEEK-WTOP-') || urlParams.get('type') === 'wallet';
+    if (isLocalWalletRef && txRef) {
+      let storedToken = '';
+      try {
+        storedToken = localStorage.getItem('zeek_auth_token') || '';
+      } catch {}
+      if (!storedToken) {
+        setPaystackVerifyState({
+          status: 'error',
+          isWalletDeposit: true,
+          message: 'Please sign in to verify your local wallet deposit and view your updated balance.',
+        });
+      } else {
+        setPaystackVerifyState({
+          status: 'verifying',
+          isWalletDeposit: true,
+          message: 'Confirming your local wallet deposit with Paystack...',
+        });
+        api
+          .verifyLocalWalletFunding(storedToken, txRef)
+          .then((res) => {
+            if (res.status) {
+              setPaystackVerifyState({
+                status: 'success',
+                isWalletDeposit: true,
+                message: res.message || 'Local wallet funded successfully!',
+                newBalance: res.walletBalance,
+              });
+              try {
+                window.history.replaceState({}, '', '/');
+              } catch {}
+            } else {
+              setPaystackVerifyState({
+                status: 'error',
+                isWalletDeposit: true,
+                message: res.message || 'Deposit verification could not be completed.',
+              });
+            }
+          })
+          .catch((err: unknown) => {
+            setPaystackVerifyState({
+              status: 'error',
+              isWalletDeposit: true,
+              message: err instanceof Error ? err.message : 'Local wallet verification failed.',
+            });
+          });
+      }
+    } else if (path === '/paystack-test-checkout' && txRef && !isWalletRef) {
       const orderId = urlParams.get('orderId') || '';
       const amt = Number(urlParams.get('amount')) || 4000;
       setPaystackTestModal({ reference: txRef, orderId, amount: amt });
+    } else if (
+      (path === '/payment-verify' ||
+        path === '/paystack-test-checkout' ||
+        urlParams.has('reference') ||
+        urlParams.has('trxref')) &&
+      txRef &&
+      isWalletRef
+    ) {
+      let storedToken = '';
+      try {
+        storedToken = localStorage.getItem('zeek_auth_token') || '';
+      } catch {}
+      if (!storedToken) {
+        setPaystackVerifyState({
+          status: 'error',
+          isWalletDeposit: true,
+          message:
+            'Please sign in to your affiliate account to verify this wallet funding transaction and view your updated balance.',
+        });
+      } else {
+        setPaystackVerifyState({
+          status: 'verifying',
+          isWalletDeposit: true,
+          message: 'Confirming your wallet deposit with Paystack...',
+        });
+        api
+          .verifyWalletFunding(storedToken, txRef)
+          .then((res) => {
+            if (res.status) {
+              setPaystackVerifyState({
+                status: 'success',
+                isWalletDeposit: true,
+                message: res.message || 'Wallet funded and verified successfully!',
+                transaction: res.transaction,
+                newBalance: res.affiliate?.availableBalance,
+              });
+              try {
+                window.history.replaceState({}, '', '/');
+              } catch {}
+            } else {
+              setPaystackVerifyState({
+                status: 'error',
+                isWalletDeposit: true,
+                message: res.message || 'Wallet funding verification could not be completed.',
+              });
+            }
+          })
+          .catch((err: unknown) => {
+            setPaystackVerifyState({
+              status: 'error',
+              isWalletDeposit: true,
+              message: err instanceof Error ? err.message : 'Wallet verification failed.',
+            });
+          });
+      }
     } else if ((path === '/payment-verify' || urlParams.has('reference') || urlParams.has('trxref')) && txRef) {
       setPaystackVerifyState({
         status: 'verifying',
@@ -487,10 +595,18 @@ export default function App() {
             setIsAuthOpen(true);
           }
         }}
-        onOpenAuth={(mode = 'login') => {
+        onOpenAuth={(mode = 'login', role = 'user') => {
           setAuthModalMode(mode);
-          setAuthRegisterRole('affiliate');
+          setAuthRegisterRole(role);
           setIsAuthOpen(true);
+        }}
+        onOpenDashboard={() => {
+          if (authToken && authUser) {
+            setIsCustomerDashboardOpen(true);
+          } else {
+            setAuthModalMode('login');
+            setIsAuthOpen(true);
+          }
         }}
         authUser={authUser}
         settings={settings}
@@ -513,6 +629,12 @@ export default function App() {
             onAddToCart={handleAddToCart}
             onOpenAffiliate={openAffiliatePortal}
             onOpenAffiliateGuide={() => handleNavigate('affiliate-guide')}
+            onCreateAccount={() => {
+              setAuthModalMode('register');
+              setAuthRegisterRole('user');
+              setIsAuthOpen(true);
+            }}
+            isAuthenticated={Boolean(authUser)}
           />
         )}
 
@@ -655,6 +777,10 @@ export default function App() {
             setCartItems((prev) => prev.filter((item) => !orderedIds.has(item.product.id)));
           }}
           settings={settings}
+          authToken={authToken}
+          authUser={authUser}
+          onOpenDashboard={() => setIsCustomerDashboardOpen(true)}
+          onOpenDelivery={(orderId, customerEmail) => openOrderDelivery(orderId, customerEmail)}
         />
       )}
 
@@ -725,9 +851,51 @@ export default function App() {
                 <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
                   <CheckCircle className="w-8 h-8" />
                 </div>
-                <h3 className="text-lg font-extrabold text-[#061B45]">Payment Verified!</h3>
+                <h3 className="text-lg font-extrabold text-[#061B45]">
+                  {paystackVerifyState.isWalletDeposit ? 'Wallet Funded!' : 'Payment Verified!'}
+                </h3>
                 <p className="text-xs text-slate-600">{paystackVerifyState.message}</p>
-                {paystackVerifyState.order && (
+
+                {paystackVerifyState.isWalletDeposit && paystackVerifyState.transaction && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-left text-xs space-y-1.5">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Amount Deposited:</span>
+                      <strong className="text-emerald-700 font-mono tabular-nums">
+                        ₦{paystackVerifyState.transaction.amount.toLocaleString('en-NG')}
+                      </strong>
+                    </div>
+                    {typeof paystackVerifyState.newBalance === 'number' && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">New Wallet Balance:</span>
+                        <strong className="text-[#061B45] font-mono tabular-nums">
+                          ₦{paystackVerifyState.newBalance.toLocaleString('en-NG')}
+                        </strong>
+                      </div>
+                    )}
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Payment Date & Time:</span>
+                      <span className="font-mono text-slate-700 tabular-nums">
+                        {(paystackVerifyState.transaction.paidAt || paystackVerifyState.transaction.createdAt)
+                          .replace('T', ' ')
+                          .slice(0, 19)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Transaction Status:</span>
+                      <strong className="text-emerald-700 uppercase">
+                        {paystackVerifyState.transaction.status}
+                      </strong>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 shrink-0">Reference:</span>
+                      <strong className="font-mono text-[#061B45] truncate">
+                        {paystackVerifyState.transaction.reference}
+                      </strong>
+                    </div>
+                  </div>
+                )}
+
+                {!paystackVerifyState.isWalletDeposit && paystackVerifyState.order && (
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-left text-xs space-y-1.5">
                     <div className="flex justify-between">
                       <span className="text-slate-500">Order ID:</span>
@@ -774,29 +942,49 @@ export default function App() {
                     )}
                   </div>
                 )}
+
                 <div className="space-y-2">
-                  {paystackVerifyState.order && (
+                  {paystackVerifyState.isWalletDeposit ? (
                     <button
-                      onClick={() =>
-                        openOrderDelivery(
-                          paystackVerifyState.order!.id,
-                          paystackVerifyState.order!.customerEmail
-                        )
-                      }
-                      className="btn-zeek-orange w-full py-3 rounded-xl text-xs font-extrabold uppercase tracking-wider"
+                      onClick={() => {
+                        setPaystackVerifyState(null);
+                        if (authToken && authUser) {
+                          setIsCustomerDashboardOpen(true);
+                        } else {
+                          setAuthModalMode('login');
+                          setIsAuthOpen(true);
+                        }
+                      }}
+                      className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold uppercase tracking-wider"
                     >
-                      Access Your Product / Delivery
+                      Open My Wallet
                     </button>
+                  ) : (
+                    <>
+                      {paystackVerifyState.order && (
+                        <button
+                          onClick={() =>
+                            openOrderDelivery(
+                              paystackVerifyState.order!.id,
+                              paystackVerifyState.order!.customerEmail
+                            )
+                          }
+                          className="btn-zeek-orange w-full py-3 rounded-xl text-xs font-extrabold uppercase tracking-wider"
+                        >
+                          Access Your Product / Delivery
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          setPaystackVerifyState(null);
+                          setIsLookupOpen(true);
+                        }}
+                        className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+                      >
+                        View Order Status
+                      </button>
+                    </>
                   )}
-                  <button
-                    onClick={() => {
-                      setPaystackVerifyState(null);
-                      setIsLookupOpen(true);
-                    }}
-                    className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
-                  >
-                    View Order Status
-                  </button>
                 </div>
               </>
             )}
@@ -839,6 +1027,48 @@ export default function App() {
             setIsAuthOpen(false);
             setResetDeepLink(null);
           }}
+        />
+      )}
+
+      {/* Mandatory Store Gate when requireAuthForStore is enabled and visitor is not verified */}
+      {settings.requireAuthForStore !== false &&
+        (!authToken || !authUser || (!authUser.isVerified && authUser.role !== 'admin')) &&
+        currentTab !== 'delivery' &&
+        currentTab !== 'preferences' &&
+        !resetDeepLink &&
+        !paystackVerifyState &&
+        !isAuthOpen && (
+          <AuthPortalModal
+            isOpen={true}
+            isGated={true}
+            initialMode={authModalMode}
+            initialRegisterRole={authRegisterRole}
+            authToken={authToken}
+            authUser={authUser}
+            settings={settings}
+            onAuthSuccess={handleAuthSuccess}
+            onLogout={handleLogout}
+            onOpenAdminDashboard={() => setIsAdminOpen(true)}
+            onOpenAffiliateGuide={() => handleNavigate('affiliate-guide')}
+            onClose={() => {}}
+          />
+        )}
+
+      {/* Customer Dual-Wallet Dashboard */}
+      {isCustomerDashboardOpen && authToken && authUser && (
+        <CustomerDashboardView
+          isOpen={isCustomerDashboardOpen}
+          authToken={authToken}
+          authUser={authUser}
+          onAuthUpdated={handleAuthSuccess}
+          onOpenAffiliatePortal={() => {
+            setAuthModalMode('login');
+            setAuthRegisterRole('affiliate');
+            setIsAuthOpen(true);
+          }}
+          onOpenAdminDashboard={authUser.role === 'admin' ? () => setIsAdminOpen(true) : undefined}
+          onLogout={handleLogout}
+          onClose={() => setIsCustomerDashboardOpen(false)}
         />
       )}
 

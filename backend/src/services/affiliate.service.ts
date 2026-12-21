@@ -1154,7 +1154,18 @@ export const affiliateService = {
     }
 
     for (const entry of ledger) {
-      if (entry.type === 'admin_credit' || entry.type === 'admin_debit') {
+      if (entry.type === 'wallet_deposit') {
+        activityHistory.push({
+          id: `act-led-${entry.id}`,
+          type: 'wallet_deposit',
+          title: 'Wallet Funded',
+          description: entry.description,
+          amount: Math.abs(entry.amount),
+          status: 'wallet_deposit',
+          referenceId: entry.referenceId,
+          timestamp: entry.createdAt,
+        });
+      } else if (entry.type === 'admin_credit' || entry.type === 'admin_debit') {
         activityHistory.push({
           id: `act-led-${entry.id}`,
           type: 'balance_adjustment',
@@ -1181,12 +1192,17 @@ export const affiliateService = {
 
     activityHistory.sort((a, b) => (b.timestamp > a.timestamp ? 1 : b.timestamp < a.timestamp ? -1 : 0));
 
+    const lockedReferralBalance = commissions
+      .filter((c) => c.status === 'pending')
+      .reduce((sum, c) => sum + (c.commissionAmount || 0), 0);
+
     return {
       affiliate,
       filter: resolved,
       metrics: {
         walletBalance: affiliate.availableBalance,
         reservedBalance: affiliate.reservedWithdrawalBalance,
+        lockedReferralBalance: Math.max(affiliate.pendingBalance || 0, lockedReferralBalance),
         allTimeEarnings: affiliate.totalEarned,
         allTimeWithdrawn: affiliate.totalWithdrawn,
         periodCommissionTotal,
@@ -1194,7 +1210,7 @@ export const affiliateService = {
         periodWithdrawnPaid,
         periodPendingPayouts,
         periodClicksCount: clicks.length,
-        periodSalesCount: commissions.filter((c) => c.status === 'eligible').length,
+        periodSalesCount: commissions.filter((c) => c.status === 'eligible' && c.type !== 'registration').length,
         periodReferralsCount: referredCustomers.length,
       },
       commissions,

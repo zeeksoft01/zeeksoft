@@ -7,3 +7,4 @@ export * from './admin.validation';
 export * from './auth.validation';
 export * from './email.validation';
 export * from './delivery.validation';
+export * from './wallet.validation';

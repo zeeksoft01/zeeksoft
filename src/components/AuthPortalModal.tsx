@@ -23,6 +23,7 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
+  PlusCircle,
 } from 'lucide-react';
 import {
   SiteSettings,
@@ -34,6 +35,7 @@ import {
 } from '../types';
 import { api, ApiRequestError } from '../api/client';
 import { AffiliateDashboardView } from './AffiliateDashboardView';
+import { COUNTRY_CURRENCIES } from '../utils/currency';
 
 export type AuthPortalViewMode =
   | 'login'
@@ -59,12 +61,14 @@ interface AuthPortalModalProps {
   onLogout: () => void;
   onOpenAdminDashboard: () => void;
   onOpenAffiliateGuide?: () => void;
+  isGated?: boolean;
   onClose: () => void;
 }
 
 export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
   isOpen,
   initialMode = 'login',
+  initialRegisterRole = 'user',
   initialResetEmail = '',
   initialResetToken = '',
   authToken,
@@ -74,9 +78,11 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
   onLogout,
   onOpenAdminDashboard,
   onOpenAffiliateGuide,
+  isGated = false,
   onClose,
 }) => {
   const [authTab, setAuthTab] = useState<AuthPortalViewMode>(initialMode);
+  const [registerRole, setRegisterRole] = useState<'user' | 'affiliate'>(initialRegisterRole);
   const [useMasterKey, setUseMasterKey] = useState(false);
 
   // General Sign In fields
@@ -88,6 +94,14 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
+  const [countryCode, setCountryCode] = useState('NG');
+  const [referralCode, setReferralCode] = useState(() => {
+    try {
+      return localStorage.getItem('zeek_referral_code') || '';
+    } catch {
+      return '';
+    }
+  });
   const [bankName, setBankName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [accountName, setAccountName] = useState('');
@@ -123,6 +137,7 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
   const [portalReferredCustomers, setPortalReferredCustomers] = useState<ReferralAttribution[]>([]);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [showFullDashboard, setShowFullDashboard] = useState(false);
+  const [openDashboardToFundWallet, setOpenDashboardToFundWallet] = useState(false);
 
   // Password visibility toggles (display-only UI state; resets automatically on context switch)
   const [showLoginPassword, setShowLoginPassword] = useState(false);
@@ -133,6 +148,7 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setAuthTab(initialMode);
+      setRegisterRole(initialRegisterRole);
       setErrorMessage('');
       setNoticeMessage('');
       setUseMasterKey(false);
@@ -140,12 +156,16 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
       setShowRegisterPassword(false);
       setShowNewPassword(false);
       setShowConfirmNewPassword(false);
+      try {
+        const storedRef = localStorage.getItem('zeek_referral_code') || '';
+        if (storedRef) setReferralCode(storedRef);
+      } catch {}
       if (initialMode === 'reset_password') {
         setResetEmail(initialResetEmail || '');
         setResetCodeOrToken(initialResetToken || '');
       }
     }
-  }, [isOpen, initialMode, initialResetEmail, initialResetToken]);
+  }, [isOpen, initialMode, initialRegisterRole, initialResetEmail, initialResetToken]);
 
   useEffect(() => {
     setShowLoginPassword(false);
@@ -240,10 +260,16 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
         email: email.trim(),
         phone: phone.trim(),
         password,
-        role: 'affiliate',
-        bankName: bankName.trim(),
-        accountNumber: accountNumber.trim(),
-        accountName: accountName.trim(),
+        role: registerRole,
+        countryCode,
+        referralCode: referralCode.trim() || undefined,
+        ...(registerRole === 'affiliate'
+          ? {
+              bankName: bankName.trim(),
+              accountNumber: accountNumber.trim(),
+              accountName: accountName.trim(),
+            }
+          : {}),
         marketingConsent,
       });
 
@@ -473,6 +499,7 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
     if (authTab === 'verify_email') return 'Verify Your Email Address';
     if (authTab === 'forgot_password') return 'Forgot Password?';
     if (authTab === 'reset_password') return 'Set a New Password';
+    if (registerRole === 'user') return 'Create Your Account';
     return settings.affiliateGuide?.registerTitle?.trim() || 'Become Affiliate';
   };
 
@@ -481,16 +508,19 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
       return 'Unified account access for affiliate partners and verified administrators.';
     }
     if (authTab === 'login') {
-      return 'General sign in for all Zeek Softwares affiliates and verified admins.';
+      return 'Sign in with your email and password to access the store, wallets, and dashboards.';
     }
     if (authTab === 'verify_email') {
-      return 'Confirm ownership of your email address to unlock your affiliate dashboard.';
+      return 'Enter your verification code to activate your account and claim your welcome bonus.';
     }
     if (authTab === 'forgot_password') {
       return 'Enter your account email and we will send you a time-limited reset code and link.';
     }
     if (authTab === 'reset_password') {
       return 'Choose a new password for your Zeek Softwares account.';
+    }
+    if (registerRole === 'user') {
+      return 'Create a verified account to access the store, dual shopping wallets, and welcome bonus.';
     }
     return (
       settings.affiliateGuide?.registerSubtitle?.trim() ||
@@ -504,13 +534,15 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
         <div className="bg-white rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 overflow-hidden relative my-6 animate-in fade-in zoom-in-95 duration-200">
           {/* Header */}
           <div className="bg-[#061B45] text-white p-6 relative">
-            <button
-              type="button"
-              onClick={onClose}
-              className="absolute top-5 right-5 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            {!isGated && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="absolute top-5 right-5 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
 
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#FF7900] mb-2">
               <Sparkles className="w-4 h-4 text-[#FF7900]" />
@@ -544,10 +576,27 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
                   onClick={() => {
                     setErrorMessage('');
                     setNoticeMessage('');
+                    setRegisterRole('user');
                     setAuthTab('register');
                   }}
                   className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                    authTab === 'register'
+                    authTab === 'register' && registerRole === 'user'
+                      ? 'bg-[#FF7900] text-white'
+                      : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                  }`}
+                >
+                  Create Account
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMessage('');
+                    setNoticeMessage('');
+                    setRegisterRole('affiliate');
+                    setAuthTab('register');
+                  }}
+                  className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    authTab === 'register' && registerRole === 'affiliate'
                       ? 'bg-[#FF7900] text-white'
                       : 'bg-white/10 text-slate-200 hover:bg-white/20'
                   }`}
@@ -689,13 +738,26 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
 
                       {/* Metrics */}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-center">
-                          <span className="text-[10px] uppercase font-bold text-slate-500 block">
-                            Wallet Balance
-                          </span>
-                          <span className="text-sm font-black text-emerald-700 tabular-nums">
-                            ₦{portalAffiliate.availableBalance.toLocaleString('en-NG')}
-                          </span>
+                        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-center flex flex-col items-center justify-between gap-1.5">
+                          <div>
+                            <span className="text-[10px] uppercase font-bold text-slate-500 block">
+                              Wallet Balance
+                            </span>
+                            <span className="text-sm font-black text-emerald-700 tabular-nums">
+                              ₦{portalAffiliate.availableBalance.toLocaleString('en-NG')}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenDashboardToFundWallet(true);
+                              setShowFullDashboard(true);
+                            }}
+                            className="w-full py-1 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold uppercase tracking-wider inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
+                          >
+                            <PlusCircle className="w-3 h-3" />
+                            <span>Fund Wallet</span>
+                          </button>
                         </div>
                         <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-center">
                           <span className="text-[10px] uppercase font-bold text-slate-500 block">
@@ -928,7 +990,7 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
                   disabled={isSubmitting}
                   className="btn-zeek-orange w-full py-3 rounded-xl text-xs font-extrabold uppercase tracking-wider disabled:opacity-50"
                 >
-                  {isSubmitting ? 'Verifying Code...' : 'Verify & Activate Affiliate Account'}
+                  {isSubmitting ? 'Verifying Code...' : 'Verify & Activate Account'}
                 </button>
 
                 <div className="flex items-center justify-between pt-1 text-[11px]">
@@ -1395,43 +1457,84 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
                   </div>
                 </div>
 
-                <div className="border-t border-slate-200 pt-3">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#061B45] block mb-2">
-                    Payout Bank Account Details <span className="text-red-500">*</span>
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                      Country & Local Wallet Currency <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      value={countryCode}
+                      onChange={(e) => setCountryCode(e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
+                    >
+                      {COUNTRY_CURRENCIES.map((c) => (
+                        <option key={c.countryCode} value={c.countryCode}>
+                          {c.countryName} ({c.currency})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                      Referral Code (Optional)
+                    </label>
                     <input
                       type="text"
-                      name="bankName"
-                      autoComplete="on"
-                      required
-                      value={bankName}
-                      onChange={(e) => setBankName(e.target.value)}
-                      placeholder="Bank Name (OPay / GTBank)"
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
-                    />
-                    <input
-                      type="text"
-                      name="accountNumber"
-                      autoComplete="on"
-                      required
-                      value={accountNumber}
-                      onChange={(e) => setAccountNumber(e.target.value)}
-                      placeholder="Account Number"
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
-                    />
-                    <input
-                      type="text"
-                      name="accountName"
-                      autoComplete="name"
-                      required
-                      value={accountName}
-                      onChange={(e) => setAccountName(e.target.value)}
-                      placeholder="Account Name"
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                      value={referralCode}
+                      onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                      placeholder="e.g. ZEEK12345"
+                      className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-300 uppercase"
                     />
                   </div>
                 </div>
+
+                {registerRole === 'user' && settings.registrationBonusEnabled !== false && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                    Verify your email after signup to receive a welcome bonus of{' '}
+                    <strong>₦{(settings.registrationBonusLocalNgn ?? 500).toLocaleString('en-NG')}</strong>{' '}
+                    (converted to your local currency) in your Local Wallet plus its USD equivalent in your USD Wallet!
+                  </div>
+                )}
+
+                {registerRole === 'affiliate' && (
+                  <div className="border-t border-slate-200 pt-3">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#061B45] block mb-2">
+                      Payout Bank Account Details <span className="text-red-500">*</span>
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <input
+                        type="text"
+                        name="bankName"
+                        autoComplete="on"
+                        required
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
+                        placeholder="Bank Name (OPay / GTBank)"
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                      />
+                      <input
+                        type="text"
+                        name="accountNumber"
+                        autoComplete="on"
+                        required
+                        value={accountNumber}
+                        onChange={(e) => setAccountNumber(e.target.value)}
+                        placeholder="Account Number"
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                      />
+                      <input
+                        type="text"
+                        name="accountName"
+                        autoComplete="name"
+                        required
+                        value={accountName}
+                        onChange={(e) => setAccountName(e.target.value)}
+                        placeholder="Account Name"
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <label className="flex items-start gap-2 text-[11px] text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200 cursor-pointer">
                   <input
@@ -1441,7 +1544,7 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
                     className="mt-0.5 w-4 h-4 rounded text-[#FF7900] focus:ring-[#FF7900]"
                   />
                   <span>
-                    Send me partner tips, campaign updates, and promotional announcements via email (optional).
+                    Send me offers, updates, and promotional announcements via email (optional).
                   </span>
                 </label>
 
@@ -1451,7 +1554,13 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
                   className="btn-zeek-orange w-full py-3 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   <Send className="w-4 h-4" />
-                  <span>{isSubmitting ? 'Creating Account...' : 'Become Affiliate'}</span>
+                  <span>
+                    {isSubmitting
+                      ? 'Creating Account...'
+                      : registerRole === 'affiliate'
+                      ? 'Become Affiliate'
+                      : 'Create Account'}
+                  </span>
                 </button>
               </form>
             )}
@@ -1464,10 +1573,12 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
         <AffiliateDashboardView
           mode="affiliate"
           token={authToken}
+          initialOpenFundWallet={openDashboardToFundWallet}
           settings={settings}
           onOpenAffiliateGuide={onOpenAffiliateGuide}
           onClose={() => {
             setShowFullDashboard(false);
+            setOpenDashboardToFundWallet(false);
             if (authToken) loadAffiliatePortal(authToken);
           }}
         />

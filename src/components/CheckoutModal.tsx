@@ -14,10 +14,13 @@ import {
   Clock,
   ArrowRight,
   Sparkles,
+  Wallet,
+  DollarSign,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { Product, Order, PaymentMethod, SiteSettings } from '../types';
+import { Product, Order, PaymentMethod, SiteSettings, SystemUser, WalletSummary } from '../types';
 import { api } from '../api/client';
+import { convertFromNgn, formatCurrencyAmount } from '../utils/currency';
 
 interface CheckoutItem {
   product: Product;
@@ -31,6 +34,10 @@ interface CheckoutModalProps {
   onClose: () => void;
   onOrderSuccess: (order: Order) => void;
   settings: SiteSettings;
+  authToken?: string | null;
+  authUser?: SystemUser | null;
+  onOpenDashboard?: () => void;
+  onOpenDelivery?: (orderId: string, email: string) => void;
 }
 
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
@@ -40,6 +47,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   onClose,
   onOrderSuccess,
   settings,
+  authToken,
+  authUser,
+  onOpenDashboard,
+  onOpenDelivery,
 }) => {
   const checkoutItems: CheckoutItem[] =
     items && items.length > 0
@@ -53,12 +64,25 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   // Step: 'details' -> 'payment' -> 'confirmed'
   const [step, setStep] = useState<'details' | 'payment' | 'confirmed'>('details');
 
-  // Customer form inputs
-  const [customerName, setCustomerName] = useState('');
-  const [customerEmail, setCustomerEmail] = useState('');
-  const [customerWhatsApp, setCustomerWhatsApp] = useState('');
+  // Customer form inputs (auto-prefilled when signed in)
+  const [customerName, setCustomerName] = useState(authUser?.fullName || authUser?.name || '');
+  const [customerEmail, setCustomerEmail] = useState(authUser?.email || '');
+  const [customerWhatsApp, setCustomerWhatsApp] = useState(authUser?.phone || '');
   const [proofNote, setProofNote] = useState('');
   const [marketingConsent, setMarketingConsent] = useState(false);
+
+  // Live shopping wallet summary for instant wallet checkout
+  const [walletSummary, setWalletSummary] = useState<WalletSummary | null>(null);
+  const [instantWalletPaid, setInstantWalletPaid] = useState(false);
+
+  useEffect(() => {
+    if (authToken && authUser && authUser.role !== 'admin') {
+      api
+        .getWalletSummary(authToken)
+        .then((w) => setWalletSummary(w))
+        .catch(() => {});
+    }
+  }, [authToken, authUser?._id]);
 
   // Selected payment method
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Paystack');
@@ -168,6 +192,44 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMessage(msg);
+      setIsLoading(false);
+    }
+  };
+
+  // Step 2C: Instant Wallet Purchase (Local Wallet or USD Wallet)
+  const handleWalletPurchase = async (walletType: 'local' | 'usd') => {
+    if (!authToken) {
+      setErrorMessage('Please sign in to pay using your shopping wallet.');
+      return;
+    }
+    setErrorMessage('');
+    setIsLoading(true);
+    try {
+      let storedReferralCode: string | undefined;
+      try {
+        storedReferralCode = localStorage.getItem('zeek_referral_code') || undefined;
+      } catch {}
+
+      const res = await api.purchaseWithWallet(authToken, {
+        items: checkoutItems.map((i) => ({ productId: i.product.id, quantity: i.quantity })),
+        walletType,
+        customerName: customerName.trim() || undefined,
+        customerWhatsApp: customerWhatsApp.trim() || undefined,
+        proofNote: proofNote.trim() || undefined,
+        referralCode: storedReferralCode,
+        marketingConsent,
+      });
+
+      setCreatedOrder(res.order);
+      setInstantWalletPaid(true);
+      setStep('confirmed');
+      onOrderSuccess(res.order);
+      try {
+        confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 } });
+      } catch {}
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Wallet purchase failed.');
+    } finally {
       setIsLoading(false);
     }
   };
@@ -377,7 +439,43 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </div>
 
               {/* Payment Methods Tabs */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {walletSummary && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('Local Wallet')}
+                      className={`p-3 rounded-xl border text-left transition-all ${
+                        paymentMethod === 'Local Wallet'
+                          ? 'border-[#FF7900] bg-orange-50/40 text-[#061B45] shadow-sm ring-1 ring-[#FF7900]'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                      }`}
+                    >
+                      <Wallet className="w-5 h-5 text-[#061B45] mb-1.5" />
+                      <span className="text-xs font-bold block">Local Wallet</span>
+                      <span className="text-[10px] text-emerald-700 font-bold tabular-nums">
+                        {formatCurrencyAmount(walletSummary.localWalletBalance, walletSummary.localCurrency)}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('USD Wallet')}
+                      className={`p-3 rounded-xl border text-left transition-all ${
+                        paymentMethod === 'USD Wallet'
+                          ? 'border-[#FF7900] bg-orange-50/40 text-[#061B45] shadow-sm ring-1 ring-[#FF7900]'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                      }`}
+                    >
+                      <DollarSign className="w-5 h-5 text-emerald-600 mb-1.5" />
+                      <span className="text-xs font-bold block">USD Wallet</span>
+                      <span className="text-[10px] text-emerald-700 font-bold tabular-nums">
+                        ${walletSummary.usdWalletBalance.toFixed(2)}
+                      </span>
+                    </button>
+                  </>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setPaymentMethod('Paystack')}
@@ -434,6 +532,132 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <span className="text-[10px] text-slate-500 font-semibold">UID Transfer</span>
                 </button>
               </div>
+
+              {/* METHOD 0A: LOCAL WALLET */}
+              {paymentMethod === 'Local Wallet' && walletSummary && (() => {
+                const charge = convertFromNgn(totalAmount, walletSummary.localCurrency, walletSummary.usdNgnRate);
+                const enough = walletSummary.localWalletBalance >= charge;
+                return (
+                  <div className="space-y-4 bg-slate-50 p-5 rounded-2xl border border-slate-200">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#061B45]">Pay from Local Wallet ({walletSummary.localCurrency})</span>
+                      <span className="font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">Instant Confirmation</span>
+                    </div>
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1.5 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Available Balance:</span>
+                        <strong className="tabular-nums text-[#061B45]">
+                          {formatCurrencyAmount(walletSummary.localWalletBalance, walletSummary.localCurrency)}
+                        </strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Amount to Deduct:</span>
+                        <strong className="tabular-nums text-[#FF7900]">
+                          {formatCurrencyAmount(charge, walletSummary.localCurrency)}
+                        </strong>
+                      </div>
+                      {walletSummary.localCurrency !== 'NGN' && (
+                        <div className="flex justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                          <span>Exchange Rate Applied:</span>
+                          <span className="tabular-nums">
+                            1 USD ≈ {walletSummary.localPerUsdRate} {walletSummary.localCurrency} / ₦{walletSummary.usdNgnRate.toLocaleString('en-NG')}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    {enough ? (
+                      <button
+                        type="button"
+                        onClick={() => handleWalletPurchase('local')}
+                        disabled={isLoading}
+                        className="btn-zeek-orange w-full py-3.5 rounded-xl text-xs sm:text-sm font-extrabold uppercase tracking-wider disabled:opacity-50"
+                      >
+                        {isLoading ? 'Processing Instant Deduction...' : `Pay ${formatCurrencyAmount(charge, walletSummary.localCurrency)} Instantly`}
+                      </button>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-xs text-red-600 font-semibold">
+                          Insufficient {walletSummary.localCurrency} wallet balance. Please fund your wallet first or pick another payment method.
+                        </p>
+                        {onOpenDashboard && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenDashboard();
+                            }}
+                            className="w-full py-2.5 rounded-xl bg-[#061B45] text-white text-xs font-bold uppercase"
+                          >
+                            Fund Local Wallet
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* METHOD 0B: USD WALLET */}
+              {paymentMethod === 'USD Wallet' && walletSummary && (() => {
+                const chargeUsd = convertFromNgn(totalAmount, 'USD', walletSummary.usdNgnRate);
+                const enough = walletSummary.usdWalletBalance >= chargeUsd;
+                return (
+                  <div className="space-y-4 bg-slate-50 p-5 rounded-2xl border border-slate-200">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#061B45]">Pay from USD Wallet</span>
+                      <span className="font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">Instant Confirmation</span>
+                    </div>
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1.5 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Available USD Balance:</span>
+                        <strong className="tabular-nums text-emerald-700">
+                          ${walletSummary.usdWalletBalance.toFixed(2)}
+                        </strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Exchange Rate Applied:</span>
+                        <span className="tabular-nums font-semibold text-slate-700">
+                          1 USD = ₦{walletSummary.usdNgnRate.toLocaleString('en-NG')}
+                        </span>
+                      </div>
+                      <div className="flex justify-between pt-1 border-t border-slate-100">
+                        <span className="text-slate-500">Amount to Deduct:</span>
+                        <strong className="tabular-nums text-[#FF7900]">
+                          ${chargeUsd.toFixed(2)}
+                        </strong>
+                      </div>
+                    </div>
+                    {enough ? (
+                      <button
+                        type="button"
+                        onClick={() => handleWalletPurchase('usd')}
+                        disabled={isLoading}
+                        className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-extrabold uppercase tracking-wider disabled:opacity-50"
+                      >
+                        {isLoading ? 'Processing Instant Deduction...' : `Pay $${chargeUsd.toFixed(2)} Instantly`}
+                      </button>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-xs text-red-600 font-semibold">
+                          Insufficient USD wallet balance. Fund your USD wallet via USDT or select another payment method.
+                        </p>
+                        {onOpenDashboard && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenDashboard();
+                            }}
+                            className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold uppercase"
+                          >
+                            Fund USD Wallet (USDT)
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* METHOD 1: PAYSTACK */}
               {paymentMethod === 'Paystack' && (
@@ -750,10 +974,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
               <div className="space-y-2">
                 <h4 className="text-xl font-extrabold text-[#061B45]">
-                  Payment Submitted for Verification!
+                  {instantWalletPaid
+                    ? 'Order Paid & Confirmed Instantly!'
+                    : 'Payment Submitted for Verification!'}
                 </h4>
                 <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
-                  Thank you, <strong>{createdOrder.customerName}</strong>! Your order has been registered in our database. We have opened WhatsApp with your prefilled details so our support team can verify your payment immediately.
+                  {instantWalletPaid ? (
+                    <>
+                      Thank you, <strong>{createdOrder.customerName}</strong>! Your order has been deducted from your {createdOrder.paymentMethod} and confirmed immediately. No extra verification is needed.
+                    </>
+                  ) : (
+                    <>
+                      Thank you, <strong>{createdOrder.customerName}</strong>! Your order has been registered in our database. We have opened WhatsApp with your prefilled details so our support team can verify your payment immediately.
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -773,24 +1007,43 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Status:</span>
-                  <span className="font-semibold text-amber-700 bg-amber-100 px-2 py-0.5 rounded">
-                    Awaiting Verification
-                  </span>
+                  {instantWalletPaid ? (
+                    <span className="font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
+                      Paid & Confirmed
+                    </span>
+                  ) : (
+                    <span className="font-semibold text-amber-700 bg-amber-100 px-2 py-0.5 rounded">
+                      Awaiting Verification
+                    </span>
+                  )}
                 </div>
               </div>
 
               <div className="space-y-3 pt-2">
-                <a
-                  href={`https://wa.me/${settings.internationalWhatsApp.replace(/\D/g, '')}?text=${encodeURIComponent(
-                    `Hello Zeek Softwares,\n\nI have submitted payment for order ${createdOrder.id} (${summaryTitle} - ₦${formattedTotal}). Please verify and activate.`
-                  )}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-3.5 rounded-xl text-xs sm:text-sm font-bold bg-[#16A34A] hover:bg-[#15803d] text-white flex items-center justify-center gap-2 shadow-lg transition-colors"
-                >
-                  <Send className="w-4 h-4" />
-                  <span>I'VE PAID — CHAT ON WHATSAPP</span>
-                </a>
+                {instantWalletPaid && onOpenDelivery ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenDelivery(createdOrder.id, createdOrder.customerEmail);
+                    }}
+                    className="btn-zeek-orange w-full py-3.5 rounded-xl text-xs sm:text-sm font-extrabold uppercase tracking-wider"
+                  >
+                    Access Your Product / Downloads
+                  </button>
+                ) : (
+                  <a
+                    href={`https://wa.me/${settings.internationalWhatsApp.replace(/\D/g, '')}?text=${encodeURIComponent(
+                      `Hello Zeek Softwares,\n\nI have submitted payment for order ${createdOrder.id} (${summaryTitle} - ₦${formattedTotal}). Please verify and activate.`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-3.5 rounded-xl text-xs sm:text-sm font-bold bg-[#16A34A] hover:bg-[#15803d] text-white flex items-center justify-center gap-2 shadow-lg transition-colors"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>I'VE PAID — CHAT ON WHATSAPP</span>
+                  </a>
+                )}
 
                 <button
                   type="button"

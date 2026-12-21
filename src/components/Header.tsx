@@ -19,7 +19,8 @@ interface HeaderProps {
   onOpenCart: () => void;
   onOpenLookup: () => void;
   onOpenAdmin: () => void;
-  onOpenAuth: (mode?: 'login' | 'register') => void;
+  onOpenAuth: (mode?: 'login' | 'register', role?: 'user' | 'affiliate') => void;
+  onOpenDashboard?: () => void;
   authUser?: SystemUser | null;
   settings: SiteSettings;
 }
@@ -32,6 +33,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenLookup,
   onOpenAdmin,
   onOpenAuth,
+  onOpenDashboard,
   authUser,
   settings,
 }) => {
@@ -130,29 +132,26 @@ export const Header: React.FC<HeaderProps> = ({
                   <span>Track Order</span>
                 </button>
 
-                {/* Unified Account / Sign In */}
-                <button
-                  onClick={() => onOpenAuth('login')}
-                  title="Sign In / Account"
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#0c2a63] hover:bg-[#133883] text-slate-200 border border-slate-700/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <UserIcon className="w-3.5 h-3.5 text-[#FF7900] shrink-0" />
-                  {authUser ? (
-                    <span className="max-w-[110px] truncate">
-                      {authUser.fullName || authUser.name || authUser.email}
-                    </span>
-                  ) : (
-                    <span>Sign In</span>
-                  )}
-                </button>
-
-                {!authUser && (
+                {/* Sign Up / Login (main nav) or Account / Dashboard */}
+                {authUser ? (
                   <button
-                    onClick={() => onOpenAuth('register')}
-                    title="Become an Affiliate Partner"
+                    onClick={() => (onOpenDashboard ? onOpenDashboard() : onOpenAuth('login'))}
+                    title="Open My Dashboard"
                     className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-[#FF7900] hover:bg-[#e66d00] text-white transition-colors shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <span>Become Affiliate</span>
+                    <UserIcon className="w-3.5 h-3.5 text-white shrink-0" />
+                    <span className="max-w-[115px] truncate">
+                      {authUser.fullName || authUser.name || 'My Dashboard'}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => onOpenAuth('register', 'user')}
+                    title="Sign Up / Login"
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-[#FF7900] hover:bg-[#e66d00] text-white transition-colors shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <UserIcon className="w-3.5 h-3.5 text-white shrink-0" />
+                    <span>Sign Up / Login</span>
                   </button>
                 )}
 
@@ -185,9 +184,11 @@ export const Header: React.FC<HeaderProps> = ({
               {/* Mobile Quick Icons (< 640px) */}
               <div className="flex sm:hidden items-center gap-2 shrink-0">
                 <button
-                  onClick={() => onOpenAuth('login')}
+                  onClick={() =>
+                    authUser && onOpenDashboard ? onOpenDashboard() : onOpenAuth('register', 'user')
+                  }
                   className="p-2 rounded-lg bg-[#0c2a63] text-white"
-                  title="Account Sign In"
+                  title={authUser ? 'My Dashboard' : 'Sign Up / Login'}
                 >
                   <UserIcon className="w-5 h-5 text-[#FF7900]" />
                 </button>
@@ -253,12 +254,16 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    onOpenAuth('login');
+                    if (authUser && onOpenDashboard) {
+                      onOpenDashboard();
+                    } else {
+                      onOpenAuth('register', 'user');
+                    }
                   }}
-                  className="py-2.5 px-2 rounded-lg text-xs font-semibold bg-[#0c2a63] text-slate-200 text-center flex items-center justify-center gap-1"
+                  className="py-2.5 px-2 rounded-lg text-xs font-semibold bg-[#FF7900] text-white text-center flex items-center justify-center gap-1"
                 >
-                  <UserIcon className="w-3.5 h-3.5 text-orange-400" />
-                  {authUser ? 'Account' : 'Sign In'}
+                  <UserIcon className="w-3.5 h-3.5 text-white" />
+                  {authUser ? 'My Dashboard' : 'Sign Up / Login'}
                 </button>
 
                 {authUser?.role === 'admin' && (

@@ -1,7 +1,8 @@
 import { Request, Response } from 'express';
 import { asyncHandler } from '../utils/asyncHandler';
 import { AuthenticatedAffiliateRequest } from '../middlewares/auth.middleware';
-import { affiliateService } from '../services';
+import { affiliateService, paystackService } from '../services';
+import { getPublicAppUrl } from '../services/email.service';
 import { ApiError } from '../utils/ApiError';
 
 export const affiliateController = {
@@ -68,4 +69,35 @@ export const affiliateController = {
       message: 'Withdrawal request submitted and pending admin review.',
     });
   }),
+
+  fundWallet: asyncHandler(async (req: AuthenticatedAffiliateRequest, res: Response) => {
+    if (!req.affiliateAuth) {
+      throw new ApiError(401, 'Unauthorized');
+    }
+    const callbackUrl = `${getPublicAppUrl()}/payment-verify`;
+    const result = await paystackService.initializeWalletFunding(
+      req.affiliateAuth.affiliateId,
+      req.body.amount,
+      callbackUrl
+    );
+    res.status(201).json({
+      success: true,
+      ...result,
+    });
+  }),
+
+  verifyWalletFunding: asyncHandler(async (req: AuthenticatedAffiliateRequest, res: Response) => {
+    if (!req.affiliateAuth) {
+      throw new ApiError(401, 'Unauthorized');
+    }
+    const result = await paystackService.verifyWalletFunding(
+      req.affiliateAuth.affiliateId,
+      req.params.reference
+    );
+    res.json({
+      success: result.status,
+      ...result,
+    });
+  }),
 };
+

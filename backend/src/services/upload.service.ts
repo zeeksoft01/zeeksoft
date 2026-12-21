@@ -29,8 +29,34 @@ const getCloudinaryCredentials = () => {
   return { cloudName, apiKey, apiSecret };
 };
 
+const STATIC_PUBLIC_IMAGE_PATH_REGEX =
+  /^\/product-logos\/[a-zA-Z0-9._-]+\.(svg|png|jpe?g|webp|gif|ico)$/i;
+
+const extractCloudinaryErrorMessage = (err: unknown): string => {
+  if (err instanceof Error && err.message) return err.message;
+  if (err && typeof err === 'object') {
+    const obj = err as { message?: unknown; error?: { message?: unknown } };
+    if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim();
+    if (obj.error && typeof obj.error.message === 'string' && obj.error.message.trim()) {
+      return obj.error.message.trim();
+    }
+  }
+  return 'Unknown upload error';
+};
+
 export const uploadService = {
   async uploadToCloudinary(imageBase64: string, fileName?: string, subFolder?: string) {
+    const trimmed = (imageBase64 || '').trim();
+    if (!trimmed || trimmed.startsWith('/')) {
+      throw new ApiError(
+        400,
+        'Invalid image data. Please select an image file to upload or provide a valid HTTPS URL.'
+      );
+    }
+
+    const isDataUri = /^data:image\/[a-zA-Z0-9+.-]+;base64,/i.test(trimmed);
+    const dataUri = isDataUri ? trimmed : `data:image/png;base64,${trimmed}`;
+
     const { cloudName, apiKey, apiSecret } = getCloudinaryCredentials();
 
     cloudinary.config({
@@ -39,10 +65,6 @@ export const uploadService = {
       api_secret: apiSecret,
       secure: true,
     });
-
-    const trimmed = imageBase64.trim();
-    const isDataUri = /^data:image\/[a-zA-Z0-9+.-]+;base64,/i.test(trimmed);
-    const dataUri = isDataUri ? trimmed : `data:image/png;base64,${trimmed}`;
 
     let cleanOriginal = 'asset';
     if (fileName) {
@@ -76,7 +98,7 @@ export const uploadService = {
         height: result.height,
       };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Cloudinary upload failed';
+      const msg = extractCloudinaryErrorMessage(err);
       throw new ApiError(502, `Cloudinary upload failed: ${msg}`);
     }
   },
@@ -95,8 +117,19 @@ export const uploadService = {
       );
     }
 
+    if (STATIC_PUBLIC_IMAGE_PATH_REGEX.test(trimmed) && !trimmed.includes('..')) {
+      return trimmed;
+    }
+
     if (/^https?:\/\//i.test(trimmed)) {
       return trimmed;
+    }
+
+    if (trimmed.startsWith('/')) {
+      throw new ApiError(
+        400,
+        'Invalid local image path. Please upload an image, choose an official brand logo preset, or provide an HTTPS URL.'
+      );
     }
 
     const uploaded = await this.uploadToCloudinary(trimmed, options?.fileName, options?.folder);

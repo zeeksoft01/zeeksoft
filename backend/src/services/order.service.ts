@@ -27,6 +27,7 @@ export const orderService = {
   },
 
   async createOrder(orderData: {
+    userId?: string;
     customerName: string;
     customerEmail: string;
     customerWhatsApp: string;
@@ -172,6 +173,7 @@ export const orderService = {
 
     const newOrder: Order = {
       id: orderId,
+      ...(orderData.userId ? { userId: orderData.userId } : {}),
       customerName: orderData.customerName.trim(),
       customerEmail: normalizedEmail,
       customerWhatsApp: orderData.customerWhatsApp.trim(),
@@ -350,6 +352,18 @@ export const orderService = {
           })
           .catch(console.error),
       ]);
+    }
+
+    if (updatedOrder.paymentStatus === 'paid') {
+      try {
+        const { walletService } = await import('./wallet.service');
+        await walletService.unlockAffiliateRegistrationCommission(
+          { userId: updatedOrder.userId, email: updatedOrder.customerEmail },
+          'product_purchased'
+        );
+      } catch (err) {
+        console.error('Non-fatal registration commission unlock error:', err);
+      }
     }
 
     if (

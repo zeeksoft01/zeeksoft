@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import { env } from '../config/env';
 import { ApiError } from '../utils/ApiError';
 import { escapeRegExp, safeTimingEqual } from '../utils/security';
@@ -11,10 +12,13 @@ import {
 } from '../types';
 import {
   AffiliateCommissionModel,
+  AffiliateLedgerModel,
+  AffiliateModel,
   OrderModel,
   PaymentTransactionModel,
   ProductDeliveryRecordModel,
   ProductModel,
+  WalletDepositModel,
 } from '../models';
 import { orderService } from './order.service';
 import { requireDatabaseConnection } from '../config/database';
@@ -22,6 +26,7 @@ import { auditService } from './audit.service';
 import { deliveryService } from './delivery.service';
 import { affiliateService } from './affiliate.service';
 import { emailService, getPublicAppUrl } from './email.service';
+import { walletService } from './wallet.service';
 
 interface PaystackInitResponse {
   status: boolean;
@@ -512,6 +517,357 @@ export const paystackService = {
     };
   },
 
+  async initializeWalletFunding(affiliateId: string, amount: number, callbackUrl: string) {
+    requireDatabaseConnection();
+    const roundedAmount = Math.round(Number(amount));
+    if (!Number.isFinite(roundedAmount) || roundedAmount < 100 || roundedAmount > 5_000_000) {
+      throw new ApiError(400, 'Funding amount must be between ₦100 and ₦5,000,000.');
+    }
+
+    const affiliate = await affiliateService.getAffiliateById(affiliateId);
+    if (!affiliate) {
+      throw new ApiError(404, 'Affiliate wallet account not found.');
+    }
+    if (affiliate.status !== 'active') {
+      throw new ApiError(403, 'Your affiliate account must be active to fund your wallet.');
+    }
+
+    const amountInKobo = roundedAmount * 100;
+    const reference = `ZEEK-WTOP-${crypto.randomBytes(4).toString('hex').toUpperCase()}_${Date.now()}`;
+    const now = new Date().toISOString();
+
+    await PaymentTransactionModel.create({
+      id: `TX-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      reference,
+      orderId: reference,
+      customerName: affiliate.fullName,
+      customerEmail: affiliate.email.trim().toLowerCase(),
+      amount: roundedAmount,
+      currency: 'NGN',
+      gateway: 'Paystack',
+      status: 'pending',
+      paidAt: now,
+      verifiedVia: 'callback',
+      metadata: {
+        type: 'wallet_deposit',
+        affiliateId: affiliate._id,
+        expectedAmountKobo: amountInKobo,
+      },
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    if (this.isKeyConfigured()) {
+      const response = await fetch('https://api.paystack.co/transaction/initialize', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.paystackSecretKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: affiliate.email,
+          amount: amountInKobo,
+          reference,
+          callback_url: callbackUrl,
+          metadata: {
+            type: 'wallet_deposit',
+            affiliateId: affiliate._id,
+            customerName: affiliate.fullName,
+            expectedAmountKobo: amountInKobo,
+          },
+        }),
+      });
+
+      const data = (await response.json()) as PaystackInitResponse;
+      if (!data.status || !data.data) {
+        await PaymentTransactionModel.updateOne(
+          { reference, status: 'pending' },
+          { $set: { status: 'failed', gatewayResponse: data.message || 'Initialization failed', updatedAt: new Date().toISOString() } }
+        ).catch(() => {});
+        throw new ApiError(502, data.message || 'Failed to initialize Paystack wallet funding');
+      }
+
+      return {
+        status: true,
+        authorizationUrl: data.data.authorization_url,
+        accessCode: data.data.access_code,
+        reference: data.data.reference,
+        amount: roundedAmount,
+        mode: env.paystackSecretKey.startsWith('sk_live_') ? 'live' : 'test',
+      };
+    }
+
+    if (!this.isSimulationAllowed()) {
+      throw new ApiError(
+        503,
+        'Paystack payment gateway is not configured on the server. Please contact support to configure PAYSTACK_SECRET_KEY.'
+      );
+    }
+
+    return {
+      status: true,
+      authorizationUrl: `/paystack-test-checkout?type=wallet&reference=${encodeURIComponent(
+        reference
+      )}&amount=${roundedAmount}`,
+      accessCode: `TEST_WTOP_${Date.now()}`,
+      reference,
+      amount: roundedAmount,
+      mode: 'test_simulation',
+      note: 'Development Paystack sandbox active. Configure PAYSTACK_SECRET_KEY for live wallet funding.',
+    };
+  },
+
+  async finalizeWalletFunding(
+    reference: string,
+    params: {
+      amountPaidNgn: number;
+      currency?: string;
+      channel?: string;
+      paidAt: string;
+      verifiedVia: PaymentTransaction['verifiedVia'];
+      gatewayResponse?: string;
+      metadata?: Record<string, unknown>;
+    }
+  ): Promise<{
+    alreadyProcessed: boolean;
+    transaction: PaymentTransaction;
+    affiliate: Affiliate;
+  }> {
+    requireDatabaseConnection();
+    const cleanRef = reference.trim();
+    const existingDoc = await PaymentTransactionModel.findOne({ reference: cleanRef }).lean();
+    if (!existingDoc) {
+      throw new ApiError(404, `Wallet funding record not found for reference: ${cleanRef}`);
+    }
+
+    const meta = (existingDoc.metadata || {}) as Record<string, unknown>;
+    if (meta.type !== 'wallet_deposit' || !meta.affiliateId) {
+      throw new ApiError(400, 'Transaction reference does not belong to a wallet deposit.');
+    }
+
+    const affiliateId = String(meta.affiliateId);
+    const expectedAmountNgn = Math.round(existingDoc.amount);
+    const paidAmountNgn = Math.round(Number(params.amountPaidNgn));
+
+    if ((params.currency || 'NGN').toUpperCase() !== 'NGN') {
+      throw new ApiError(400, 'Wallet funding currency must be NGN.');
+    }
+    if (!Number.isFinite(paidAmountNgn) || paidAmountNgn < expectedAmountNgn) {
+      throw new ApiError(
+        400,
+        `Paid amount (₦${paidAmountNgn.toLocaleString('en-NG')}) is less than required (₦${expectedAmountNgn.toLocaleString('en-NG')}).`
+      );
+    }
+
+    const now = new Date().toISOString();
+
+    // Atomic conditional transition: only one concurrent caller (webhook or callback) can transition to 'success'
+    const transitionedDoc = await PaymentTransactionModel.findOneAndUpdate(
+      { reference: cleanRef, status: { $ne: 'success' } },
+      {
+        $set: {
+          status: 'success',
+          amount: paidAmountNgn,
+          currency: 'NGN',
+          paidAt: params.paidAt || now,
+          verifiedVia: params.verifiedVia,
+          ...(params.channel ? { channel: params.channel } : {}),
+          ...(params.gatewayResponse ? { gatewayResponse: params.gatewayResponse } : {}),
+          metadata: {
+            ...meta,
+            ...(params.metadata || {}),
+            type: 'wallet_deposit',
+            affiliateId,
+          },
+          updatedAt: now,
+        },
+      },
+      { new: true }
+    ).lean();
+
+    if (!transitionedDoc) {
+      const affiliate = await affiliateService.getAffiliateById(affiliateId);
+      if (!affiliate) {
+        throw new ApiError(404, 'Affiliate wallet account not found.');
+      }
+      const { _id, ...rest } = existingDoc;
+      return {
+        alreadyProcessed: true,
+        transaction: rest as PaymentTransaction,
+        affiliate,
+      };
+    }
+
+    // Credit availableBalance ONLY — never increment totalEarned or totalReferredSalesCount
+    const affObjId = new mongoose.Types.ObjectId(affiliateId);
+    const prevAffiliateDoc = await AffiliateModel.findOneAndUpdate(
+      { _id: affObjId },
+      { $inc: { availableBalance: paidAmountNgn }, $set: { updatedAt: now } },
+      { new: false }
+    ).lean();
+
+    if (!prevAffiliateDoc) {
+      // Revert transaction status so it does not stay falsely marked success if account vanished
+      await PaymentTransactionModel.updateOne(
+        { reference: cleanRef },
+        { $set: { status: 'failed', gatewayResponse: 'Affiliate account missing during credit', updatedAt: new Date().toISOString() } }
+      ).catch(() => {});
+      throw new ApiError(404, 'Affiliate wallet account not found.');
+    }
+
+    const balanceBefore = prevAffiliateDoc.availableBalance || 0;
+    const balanceAfter = balanceBefore + paidAmountNgn;
+
+    await AffiliateLedgerModel.create({
+      id: `led-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      affiliateId,
+      type: 'wallet_deposit',
+      amount: paidAmountNgn,
+      referenceId: cleanRef,
+      description: `Wallet funded via Paystack${params.channel ? ` (${params.channel})` : ''}`,
+      balanceBefore,
+      balanceAfter,
+      createdAt: now,
+    });
+
+    const updatedAffiliate = await affiliateService.getAffiliateById(affiliateId);
+    if (!updatedAffiliate) {
+      throw new ApiError(404, 'Affiliate wallet account not found after funding.');
+    }
+
+    await auditService.addLog(
+      'Affiliate Wallet Funded',
+      `Wallet credited ₦${paidAmountNgn.toLocaleString('en-NG')} for ${updatedAffiliate.fullName} (Ref: ${cleanRef}, Via: ${params.verifiedVia})`,
+      updatedAffiliate.email
+    );
+
+    const { _id, ...restTx } = transitionedDoc;
+    return {
+      alreadyProcessed: false,
+      transaction: restTx as PaymentTransaction,
+      affiliate: updatedAffiliate,
+    };
+  },
+
+  async verifyWalletFunding(affiliateId: string, reference: string) {
+    requireDatabaseConnection();
+    const cleanRef = reference.trim();
+    const txDoc = await PaymentTransactionModel.findOne({ reference: cleanRef }).lean();
+    if (!txDoc) {
+      throw new ApiError(404, `No wallet funding transaction found for reference: ${cleanRef}`);
+    }
+
+    const meta = (txDoc.metadata || {}) as Record<string, unknown>;
+    if (meta.type !== 'wallet_deposit' || String(meta.affiliateId || '') !== String(affiliateId)) {
+      throw new ApiError(403, 'You are not authorized to verify this wallet transaction.');
+    }
+
+    if (txDoc.status === 'success') {
+      const affiliate = await affiliateService.getAffiliateById(affiliateId);
+      if (!affiliate) throw new ApiError(404, 'Affiliate wallet account not found.');
+      const { _id, ...rest } = txDoc;
+      return {
+        status: true,
+        alreadyProcessed: true,
+        transaction: rest as PaymentTransaction,
+        affiliate,
+        message: 'Wallet funding is already verified and credited to your balance.',
+      };
+    }
+
+    if (this.isKeyConfigured()) {
+      const response = await fetch(
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(cleanRef)}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${env.paystackSecretKey}`,
+            'Content-Type': 'application/json',
+          },
+        }
+      );
+
+      const data = (await response.json()) as PaystackVerifyResponse;
+      if (!data.status || !data.data) {
+        throw new ApiError(400, data.message || 'Wallet payment verification failed.');
+      }
+
+      const tx = data.data;
+      if (tx.status !== 'success') {
+        return {
+          status: false,
+          paymentStatus: tx.status,
+          message: `Payment status is ${tx.status}.`,
+        };
+      }
+
+      if (tx.reference && tx.reference !== cleanRef) {
+        throw new ApiError(400, 'Verified transaction reference mismatch.');
+      }
+      if (tx.currency && tx.currency.toUpperCase() !== 'NGN') {
+        throw new ApiError(400, `Unexpected transaction currency: ${tx.currency}`);
+      }
+
+      const expectedKobo = Math.round(txDoc.amount * 100);
+      if (typeof tx.amount !== 'number' || tx.amount < expectedKobo) {
+        throw new ApiError(
+          400,
+          `Paid amount (₦${Number(tx.amount || 0) / 100}) is less than required (₦${txDoc.amount}).`
+        );
+      }
+
+      const result = await this.finalizeWalletFunding(cleanRef, {
+        amountPaidNgn: Math.round(tx.amount / 100),
+        currency: tx.currency || 'NGN',
+        channel: tx.channel,
+        paidAt: tx.paid_at || new Date().toISOString(),
+        verifiedVia: 'callback',
+        gatewayResponse: tx.gateway_response,
+        metadata: tx.metadata,
+      });
+
+      return {
+        status: true,
+        alreadyProcessed: result.alreadyProcessed,
+        transaction: result.transaction,
+        affiliate: result.affiliate,
+        message: result.alreadyProcessed
+          ? 'Wallet funding was already credited.'
+          : `Wallet funded successfully with ₦${result.transaction.amount.toLocaleString('en-NG')}!`,
+      };
+    }
+
+    if (!this.isSimulationAllowed()) {
+      throw new ApiError(
+        503,
+        'Paystack wallet verification is unavailable because PAYSTACK_SECRET_KEY is not configured.'
+      );
+    }
+
+    if (txDoc.gateway !== 'Paystack') {
+      throw new ApiError(400, 'Invalid simulated wallet funding transaction.');
+    }
+
+    const result = await this.finalizeWalletFunding(cleanRef, {
+      amountPaidNgn: Math.round(txDoc.amount),
+      currency: 'NGN',
+      channel: 'test_card',
+      paidAt: new Date().toISOString(),
+      verifiedVia: 'simulation',
+      gatewayResponse: 'Approved (Sandbox)',
+    });
+
+    return {
+      status: true,
+      alreadyProcessed: result.alreadyProcessed,
+      transaction: result.transaction,
+      affiliate: result.affiliate,
+      message: result.alreadyProcessed
+        ? 'Wallet funding was already credited.'
+        : `Sandbox wallet funded successfully with ₦${result.transaction.amount.toLocaleString('en-NG')}!`,
+    };
+  },
+
   async processWebhookChargeSuccess(eventData: {
     reference?: string;
     amount?: number;
@@ -526,6 +882,160 @@ export const paystackService = {
     const reference = String(eventData.reference || '').trim();
     if (!reference) {
       throw new ApiError(400, 'Missing transaction reference in Paystack webhook payload.');
+    }
+
+    // Route customer local shopping wallet deposits cleanly
+    const isLocalWalletDeposit =
+      (eventData.metadata && eventData.metadata.type === 'local_wallet_deposit') ||
+      reference.startsWith('ZEEK-LTOP-');
+
+    if (isLocalWalletDeposit) {
+      const depDoc = await WalletDepositModel.findOne({ reference }).lean();
+      if (!depDoc) {
+        await auditService.addLog(
+          'Paystack Webhook Ignored',
+          `No matching local wallet deposit found for webhook reference ${reference}`,
+          'Paystack Webhook'
+        );
+        return { processed: false, reason: 'Local wallet deposit not found for reference' };
+      }
+
+      let verifiedAmountSubunits =
+        typeof eventData.amount === 'number' ? eventData.amount : Math.round(depDoc.amount * 100);
+      let verifiedCurrency = eventData.currency || depDoc.currency || 'NGN';
+      let verifiedChannel = eventData.channel;
+      let verifiedPaidAt = eventData.paid_at || new Date().toISOString();
+      let verifiedGatewayResponse = eventData.gateway_response;
+
+      if (this.isKeyConfigured()) {
+        try {
+          const verifyRes = await fetch(
+            `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+            {
+              method: 'GET',
+              headers: {
+                Authorization: `Bearer ${env.paystackSecretKey}`,
+                'Content-Type': 'application/json',
+              },
+            }
+          );
+          const verifyJson = (await verifyRes.json()) as PaystackVerifyResponse;
+          if (verifyJson.status && verifyJson.data) {
+            if (verifyJson.data.status !== 'success') {
+              throw new ApiError(
+                400,
+                `Paystack verify returned status "${verifyJson.data.status}" for local wallet deposit ${reference}`
+              );
+            }
+            verifiedAmountSubunits = verifyJson.data.amount;
+            verifiedCurrency = verifyJson.data.currency || verifiedCurrency;
+            verifiedChannel = verifyJson.data.channel || verifiedChannel;
+            verifiedPaidAt = verifyJson.data.paid_at || verifiedPaidAt;
+            verifiedGatewayResponse = verifyJson.data.gateway_response || verifiedGatewayResponse;
+          }
+        } catch (err) {
+          if (err instanceof ApiError) throw err;
+        }
+      }
+
+      const result = await walletService.finalizeLocalWalletPaystack(reference, {
+        amountPaidSubunits: verifiedAmountSubunits,
+        currency: verifiedCurrency,
+        channel: verifiedChannel,
+        paidAt: verifiedPaidAt,
+        verifiedVia: 'webhook',
+        gatewayResponse: verifiedGatewayResponse,
+        metadata: eventData.metadata,
+      });
+
+      return {
+        processed: true,
+        type: 'local_wallet_deposit',
+        alreadyProcessed: result.alreadyProcessed,
+        deposit: result.deposit,
+        walletBalance: result.walletBalance,
+      };
+    }
+
+    // Route affiliate wallet deposit webhooks cleanly without order lookup
+    const isWalletDeposit =
+      (eventData.metadata && eventData.metadata.type === 'wallet_deposit') ||
+      reference.startsWith('ZEEK-WTOP-');
+
+    if (isWalletDeposit) {
+      const txDoc = await PaymentTransactionModel.findOne({ reference }).lean();
+      if (!txDoc) {
+        await auditService.addLog(
+          'Paystack Webhook Ignored',
+          `No matching wallet deposit found for webhook reference ${reference}`,
+          'Paystack Webhook'
+        );
+        return { processed: false, reason: 'Wallet deposit not found for reference' };
+      }
+
+      let verifiedAmountKobo =
+        typeof eventData.amount === 'number' ? eventData.amount : Math.round(txDoc.amount * 100);
+      let verifiedCurrency = eventData.currency || 'NGN';
+      let verifiedChannel = eventData.channel;
+      let verifiedPaidAt = eventData.paid_at || new Date().toISOString();
+      let verifiedGatewayResponse = eventData.gateway_response;
+
+      if (this.isKeyConfigured()) {
+        try {
+          const verifyRes = await fetch(
+            `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+            {
+              method: 'GET',
+              headers: {
+                Authorization: `Bearer ${env.paystackSecretKey}`,
+                'Content-Type': 'application/json',
+              },
+            }
+          );
+          const verifyJson = (await verifyRes.json()) as PaystackVerifyResponse;
+          if (verifyJson.status && verifyJson.data) {
+            if (verifyJson.data.status !== 'success') {
+              throw new ApiError(
+                400,
+                `Paystack verify returned status "${verifyJson.data.status}" for wallet deposit ${reference}`
+              );
+            }
+            verifiedAmountKobo = verifyJson.data.amount;
+            verifiedCurrency = verifyJson.data.currency || verifiedCurrency;
+            verifiedChannel = verifyJson.data.channel || verifiedChannel;
+            verifiedPaidAt = verifyJson.data.paid_at || verifiedPaidAt;
+            verifiedGatewayResponse = verifyJson.data.gateway_response || verifiedGatewayResponse;
+          }
+        } catch (err) {
+          if (err instanceof ApiError) throw err;
+        }
+      }
+
+      const expectedKobo = Math.round(txDoc.amount * 100);
+      if (verifiedCurrency && verifiedCurrency.toUpperCase() !== 'NGN') {
+        throw new ApiError(400, 'Wallet webhook currency mismatch');
+      }
+      if (typeof verifiedAmountKobo !== 'number' || verifiedAmountKobo < expectedKobo) {
+        throw new ApiError(400, 'Wallet webhook amount mismatch');
+      }
+
+      const result = await this.finalizeWalletFunding(reference, {
+        amountPaidNgn: Math.round(verifiedAmountKobo / 100),
+        currency: verifiedCurrency,
+        channel: verifiedChannel,
+        paidAt: verifiedPaidAt,
+        verifiedVia: 'webhook',
+        gatewayResponse: verifiedGatewayResponse,
+        metadata: eventData.metadata,
+      });
+
+      return {
+        processed: true,
+        type: 'wallet_deposit',
+        alreadyProcessed: result.alreadyProcessed,
+        transaction: result.transaction,
+        affiliate: result.affiliate,
+      };
     }
 
     const metadataOrderId =

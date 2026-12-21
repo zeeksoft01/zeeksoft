@@ -21,6 +21,7 @@ const productSchema = new Schema<Product>(
     displayOrder: { type: Number, default: 0, index: true },
     commissionRateOverride: { type: Number, min: 0, max: 100 },
     deliveryConfig: { type: Schema.Types.Mixed },
+    tutorialVideoUrl: { type: String, trim: true },
   },
   {
     timestamps: true,

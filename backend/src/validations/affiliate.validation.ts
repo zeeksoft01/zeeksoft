@@ -80,3 +80,25 @@ export const adjustAffiliateBalanceSchema = z.object({
     adminUser: z.string().trim().optional(),
   }),
 });
+
+export const fundWalletSchema = z.object({
+  body: z.object({
+    amount: z
+      .number()
+      .finite('Funding amount must be a valid number')
+      .min(100, 'Minimum wallet funding amount is ₦100')
+      .max(5_000_000, 'Maximum wallet funding amount per transaction is ₦5,000,000'),
+  }),
+});
+
+export const verifyWalletFundingSchema = z.object({
+  params: z.object({
+    reference: z
+      .string()
+      .trim()
+      .min(6, 'Valid transaction reference is required')
+      .max(120, 'Transaction reference is too long')
+      .regex(/^[A-Za-z0-9_-]+$/, 'Invalid transaction reference format'),
+  }),
+});
+

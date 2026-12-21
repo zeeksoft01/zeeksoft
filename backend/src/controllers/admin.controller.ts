@@ -11,6 +11,7 @@ import {
   productService,
   uploadService,
   userService,
+  walletService,
 } from '../services';
 
 export const adminController = {
@@ -327,5 +328,30 @@ export const adminController = {
       throw new ApiError(404, 'User account not found');
     }
     res.json({ success: true, message: 'User account deleted' });
+  }),
+
+  getWalletDeposits: asyncHandler(async (req: Request, res: Response) => {
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const method = typeof req.query.method === 'string' ? req.query.method : undefined;
+    const deposits = await walletService.getAdminDeposits({ status, method });
+    res.json({ success: true, deposits });
+  }),
+
+  reviewWalletDeposit: asyncHandler(async (req: AuthenticatedAdminRequest, res: Response) => {
+    const adminLabel = req.adminAuth?.email || req.adminAuth?.name || 'Admin';
+    const deposit = await walletService.reviewWalletDeposit(req.params.depositId, req.body, adminLabel);
+    res.json({
+      success: true,
+      deposit,
+      message:
+        req.body.action === 'approve'
+          ? 'Deposit approved and credited to the customer wallet.'
+          : 'Deposit rejected.',
+    });
+  }),
+
+  getUserDashboardById: asyncHandler(async (req: Request, res: Response) => {
+    const dashboard = await walletService.getCustomerDashboard(req.params.id);
+    res.json({ success: true, ...dashboard });
   }),
 };

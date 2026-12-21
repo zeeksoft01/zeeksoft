@@ -7,7 +7,9 @@ export const authRegisterSchema = z.object({
       email: z.string().trim().email('Valid email address is required'),
       phone: z.string().trim().optional().default(''),
       password: z.string().min(6, 'Password must be at least 6 characters'),
-      role: z.enum(['affiliate', 'user']).optional().default('affiliate'),
+      role: z.enum(['affiliate', 'user']).optional().default('user'),
+      countryCode: z.string().trim().min(2).max(10).optional().default('NG'),
+      referralCode: z.string().trim().max(40).optional(),
       bankName: z.string().trim().optional(),
       accountNumber: z.string().trim().optional(),
       accountName: z.string().trim().optional(),
@@ -15,16 +17,10 @@ export const authRegisterSchema = z.object({
       marketingConsent: z.boolean().optional(),
     })
     .superRefine((data, ctx) => {
-      if (data.role === 'user') {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'Standard user registration is not active yet. Please register via Become Affiliate.',
-          path: ['role'],
-        });
+      if (data.role !== 'affiliate') {
         return;
       }
 
-      // Default role is 'affiliate'
       if (!data.phone || data.phone.trim().length < 6) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,

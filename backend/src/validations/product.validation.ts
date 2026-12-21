@@ -34,6 +34,7 @@ export const createProductSchema = z.object({
       displayOrder: z.number().optional(),
       commissionRateOverride: z.number().min(0).max(100).nullable().optional(),
       deliveryConfig: productDeliveryConfigSchema,
+      tutorialVideoUrl: z.string().trim().nullable().optional(),
     })
     .refine((data) => Boolean(data.image?.trim() || data.imageBase64?.trim()), {
       message: 'Product image URL or imageBase64 upload is required',
@@ -65,6 +66,7 @@ export const updateProductSchema = z.object({
       displayOrder: z.number().optional(),
       commissionRateOverride: z.number().min(0).max(100).nullable().optional(),
       deliveryConfig: productDeliveryConfigSchema,
+      tutorialVideoUrl: z.string().trim().nullable().optional(),
     })
     .refine((data) => Object.keys(data).length > 0, {
       message: 'At least one field must be provided for update',
