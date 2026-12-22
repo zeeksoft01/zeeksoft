@@ -50,6 +50,7 @@ interface AuthPortalModalProps {
   initialRegisterRole?: 'affiliate' | 'user';
   initialResetEmail?: string;
   initialResetToken?: string;
+  initialEmail?: string;
   authToken: string | null;
   authUser: SystemUser | null;
   settings: SiteSettings;
@@ -71,6 +72,7 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
   initialRegisterRole = 'user',
   initialResetEmail = '',
   initialResetToken = '',
+  initialEmail = '',
   authToken,
   authUser,
   settings,
@@ -164,8 +166,11 @@ export const AuthPortalModal: React.FC<AuthPortalModalProps> = ({
         setResetEmail(initialResetEmail || '');
         setResetCodeOrToken(initialResetToken || '');
       }
+      if (initialMode === 'register' && initialEmail) {
+        setEmail(initialEmail);
+      }
     }
-  }, [isOpen, initialMode, initialRegisterRole, initialResetEmail, initialResetToken]);
+  }, [isOpen, initialMode, initialRegisterRole, initialResetEmail, initialResetToken, initialEmail]);
 
   useEffect(() => {
     setShowLoginPassword(false);

@@ -9,6 +9,8 @@ import authRoutes from './auth.routes';
 import emailRoutes from './email.routes';
 import deliveryRoutes from './delivery.routes';
 import walletRoutes from './wallet.routes';
+import utilsRoutes from './utils.routes';
+import tutorialRoutes from './tutorial.routes';
 
 const apiRouter = Router();
 
@@ -21,6 +23,8 @@ apiRouter.use(paymentRoutes);
 apiRouter.use(affiliateRoutes);
 apiRouter.use(emailRoutes);
 apiRouter.use(deliveryRoutes);
+apiRouter.use(utilsRoutes);
+apiRouter.use(tutorialRoutes);
 apiRouter.use(adminRoutes);
 
 export default apiRouter;

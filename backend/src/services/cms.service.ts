@@ -36,6 +36,8 @@ import { productService } from './product.service';
 import { auditService } from './audit.service';
 import { uploadService } from './upload.service';
 import { emailService, escapeHtml, getPublicAppUrl } from './email.service';
+import { tutorialService } from './tutorial.service';
+import { invalidateSeoCache } from './seo.service';
 import { ApiError } from '../utils/ApiError';
 
 const stripMongoMeta = <T extends object>(doc: T & { _id?: unknown; key?: unknown }): Omit<T, '_id' | 'key'> => {
@@ -85,7 +87,7 @@ export const cmsService = {
         requireAuthForStore:
           typeof stripped.requireAuthForStore === 'boolean'
             ? stripped.requireAuthForStore
-            : true,
+            : false,
         productCommissionRates: stripped.productCommissionRates || defaults.productCommissionRates,
         affiliateGuide: stripped.affiliateGuide
           ? {
@@ -229,6 +231,7 @@ export const cmsService = {
       await auditService.addLog('Update Settings', 'Updated store business, affiliate & payment settings', adminUser);
     }
 
+    invalidateSeoCache();
     return this.getSettings();
   },
 
@@ -566,7 +569,7 @@ export const cmsService = {
 
   async getBootstrapData() {
     requireDatabaseConnection();
-    const [allProducts, categories, heroSlides, benefitCards, reviews, settings, faqs, policies] =
+    const [allProducts, categories, heroSlides, benefitCards, reviews, settings, faqs, policies, tutorialVideos] =
       await Promise.all([
         productService.getProducts({ onlyAvailable: false }),
         this.getCategories(),
@@ -576,6 +579,7 @@ export const cmsService = {
         this.getSettings(),
         this.getFaqs(),
         this.getPolicies(),
+        tutorialService.listPublished(),
       ]);
 
     return {
@@ -588,6 +592,7 @@ export const cmsService = {
       settings,
       faqs,
       policies,
+      tutorialVideos,
     };
   },
 };

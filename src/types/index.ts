@@ -910,3 +910,16 @@ export interface CustomerDashboardData {
 }
 
 export interface AdminUserDetailData extends CustomerDashboardData {}
+
+export interface TutorialVideo {
+  id: string;
+  title: string;
+  description: string;
+  youtubeUrl: string;
+  videoId: string;
+  thumbnailUrl: string;
+  displayOrder: number;
+  isPublished: boolean;
+  createdAt: string;
+  updatedAt: string;
+}

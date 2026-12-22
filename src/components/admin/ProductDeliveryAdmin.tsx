@@ -30,6 +30,7 @@ import {
   SiteSettings,
 } from '../../types';
 import { api } from '../../api/client';
+import { WebsiteLinkPreview } from '../WebsiteLinkPreview';
 
 type DeliverySubSection =
   | 'default_destination'
@@ -615,6 +616,9 @@ export const ProductDeliveryAdmin: React.FC<ProductDeliveryAdminProps> = ({
               placeholder="https://portal.zeeksoftwares.com/activate?order={{orderId}}"
               className="w-full px-3 py-2.5 text-xs font-mono rounded-xl border border-slate-300"
             />
+            {postConfig.customRedirectUrl && !postConfig.customRedirectUrl.includes('{{') && (
+              <WebsiteLinkPreview url={postConfig.customRedirectUrl} className="mt-2" />
+            )}
           </div>
 
           <button
@@ -885,6 +889,9 @@ export const ProductDeliveryAdmin: React.FC<ProductDeliveryAdminProps> = ({
                           placeholder="Leave blank to use global custom URL"
                           className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
                         />
+                        {draft.customRedirectUrl && !draft.customRedirectUrl.includes('{{') && (
+                          <WebsiteLinkPreview url={draft.customRedirectUrl} compact className="mt-2" />
+                        )}
                       </div>
                     )}
 

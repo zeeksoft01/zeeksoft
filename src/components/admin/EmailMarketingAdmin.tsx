@@ -47,6 +47,7 @@ import {
   SiteSettings,
 } from '../../types';
 import { api, EmailProviderDiagnostics } from '../../api/client';
+import { WebsiteLinkPreview } from '../WebsiteLinkPreview';
 
 type EmailSubSection =
   | 'overview'
@@ -3162,6 +3163,9 @@ export const EmailMarketingAdmin: React.FC<EmailMarketingAdminProps> = ({
                 onChange={(e) => setBrandingForm({ ...brandingForm, websiteUrl: e.target.value })}
                 className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
               />
+              {brandingForm.websiteUrl && (
+                <WebsiteLinkPreview url={brandingForm.websiteUrl} compact className="mt-2" />
+              )}
             </div>
             <div>
               <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">

@@ -10,6 +10,7 @@ import { CartModal, CartItem } from './components/CartModal';
 import { PaystackTestModal } from './components/PaystackTestModal';
 import { AuthPortalModal, AuthPortalViewMode } from './components/AuthPortalModal';
 import { CustomerDashboardView } from './components/CustomerDashboardView';
+import { MemberValuePromoToast } from './components/MemberValuePromoToast';
 import { HomePage } from './pages/HomePage';
 import { ProductsPage } from './pages/ProductsPage';
 import { AboutPage } from './pages/AboutPage';
@@ -68,6 +69,7 @@ export default function App() {
   const [resetDeepLink, setResetDeepLink] = useState<{ email: string; token: string } | null>(
     null
   );
+  const [prefillAuthEmail, setPrefillAuthEmail] = useState('');
 
   // Unified Auth State (single token & user for Affiliate and Admin)
   const [authToken, setAuthToken] = useState<string | null>(() => {
@@ -284,15 +286,32 @@ export default function App() {
           .verifyLocalWalletFunding(storedToken, txRef)
           .then((res) => {
             if (res.status) {
+              if (typeof res.walletBalance === 'number') {
+                setAuthUser((prev) => {
+                  if (!prev) return prev;
+                  const updated = { ...prev, localWalletBalance: res.walletBalance };
+                  try {
+                    localStorage.setItem('zeek_auth_user', JSON.stringify(updated));
+                  } catch {}
+                  return updated;
+                });
+              }
               setPaystackVerifyState({
                 status: 'success',
                 isWalletDeposit: true,
-                message: res.message || 'Local wallet funded successfully!',
+                message:
+                  res.message ||
+                  'Local wallet funded successfully! Redirecting you to your wallet page...',
                 newBalance: res.walletBalance,
               });
               try {
                 window.history.replaceState({}, '', '/');
               } catch {}
+              // Automatically redirect user back to their wallet dashboard with live balance
+              window.setTimeout(() => {
+                setPaystackVerifyState(null);
+                setIsCustomerDashboardOpen(true);
+              }, 1400);
             } else {
               setPaystackVerifyState({
                 status: 'error',
@@ -345,13 +364,21 @@ export default function App() {
               setPaystackVerifyState({
                 status: 'success',
                 isWalletDeposit: true,
-                message: res.message || 'Wallet funded and verified successfully!',
+                message:
+                  res.message ||
+                  'Wallet funded and verified successfully! Returning you to your portal...',
                 transaction: res.transaction,
                 newBalance: res.affiliate?.availableBalance,
               });
               try {
                 window.history.replaceState({}, '', '/');
               } catch {}
+              window.setTimeout(() => {
+                setPaystackVerifyState(null);
+                setAuthModalMode('login');
+                setAuthRegisterRole('affiliate');
+                setIsAuthOpen(true);
+              }, 1400);
             } else {
               setPaystackVerifyState({
                 status: 'error',
@@ -528,6 +555,23 @@ export default function App() {
     setIsAuthOpen(true);
   };
 
+  // Allow both guests and signed-in members to proceed straight to checkout
+  const requestBuyNow = (prod: Product) => {
+    setCheckoutProduct(prod);
+  };
+
+  const requestCartCheckout = (items: CartItem[]) => {
+    if (items.length === 0) return;
+    setCheckoutItems(items);
+  };
+
+  const openCreateAccount = (prefillEmail?: string) => {
+    setPrefillAuthEmail(prefillEmail?.trim() || '');
+    setAuthModalMode('register');
+    setAuthRegisterRole('user');
+    setIsAuthOpen(true);
+  };
+
   // WhatsApp Enquiry on Product
   const handleWhatsAppEnquiry = (product: Product) => {
     if (!data?.settings) return;
@@ -563,7 +607,7 @@ export default function App() {
     );
   }
 
-  const { products, allProducts, categories, heroSlides, benefitCards, reviews, settings, faqs, policies } = data;
+  const { products, allProducts, categories, heroSlides, benefitCards, reviews, settings, faqs, policies, tutorialVideos } = data;
   const cartCount = cartItems.reduce((acc, item) => acc + item.quantity, 0);
   const activeRouteProduct =
     currentTab === 'product'
@@ -621,19 +665,16 @@ export default function App() {
             benefitCards={benefitCards}
             reviews={reviews}
             faqs={faqs}
+            tutorialVideos={tutorialVideos || []}
             settings={settings}
             onNavigate={handleNavigate}
-            onBuyNow={(prod) => setCheckoutProduct(prod)}
+            onBuyNow={requestBuyNow}
             onViewDetails={handleOpenProductPage}
             onWhatsAppEnquiry={handleWhatsAppEnquiry}
             onAddToCart={handleAddToCart}
             onOpenAffiliate={openAffiliatePortal}
             onOpenAffiliateGuide={() => handleNavigate('affiliate-guide')}
-            onCreateAccount={() => {
-              setAuthModalMode('register');
-              setAuthRegisterRole('user');
-              setIsAuthOpen(true);
-            }}
+            onCreateAccount={() => openCreateAccount()}
             isAuthenticated={Boolean(authUser)}
           />
         )}
@@ -643,10 +684,17 @@ export default function App() {
             products={products}
             categories={categories}
             initialCategory={productCategoryFilter}
-            onBuyNow={(prod) => setCheckoutProduct(prod)}
+            onBuyNow={requestBuyNow}
             onViewDetails={handleOpenProductPage}
             onWhatsAppEnquiry={handleWhatsAppEnquiry}
             onAddToCart={handleAddToCart}
+            settings={settings}
+            isAuthenticated={Boolean(authUser)}
+            onCreateAccount={() => {
+              setAuthModalMode('register');
+              setAuthRegisterRole('user');
+              setIsAuthOpen(true);
+            }}
           />
         )}
 
@@ -657,7 +705,7 @@ export default function App() {
             settings={settings}
             onBackToProducts={() => handleNavigate('products')}
             onSelectProduct={handleOpenProductPage}
-            onBuyNow={(prod) => setCheckoutProduct(prod)}
+            onBuyNow={requestBuyNow}
             onAddToCart={handleAddToCart}
             onWhatsAppEnquiry={handleWhatsAppEnquiry}
             onBecomeAffiliate={openAffiliatePortal}
@@ -719,6 +767,8 @@ export default function App() {
             initialEmail={deliveryRoute.email}
             settings={settings}
             onNavigateHome={() => handleNavigate('home')}
+            isAuthenticated={Boolean(authUser)}
+            onCreateAccount={(email) => openCreateAccount(email)}
           />
         )}
 
@@ -754,7 +804,7 @@ export default function App() {
           onClose={() => setDetailProduct(null)}
           onBuyNow={(prod) => {
             setDetailProduct(null);
-            setCheckoutProduct(prod);
+            requestBuyNow(prod);
           }}
           onAddToCart={handleAddToCart}
           onBecomeAffiliate={openAffiliatePortal}
@@ -781,6 +831,8 @@ export default function App() {
           authUser={authUser}
           onOpenDashboard={() => setIsCustomerDashboardOpen(true)}
           onOpenDelivery={(orderId, customerEmail) => openOrderDelivery(orderId, customerEmail)}
+          isAuthenticated={Boolean(authUser)}
+          onCreateAccount={(email) => openCreateAccount(email)}
         />
       )}
 
@@ -791,12 +843,15 @@ export default function App() {
           onClose={() => setIsCartOpen(false)}
           onUpdateQuantity={handleUpdateCartQuantity}
           onRemoveItem={handleRemoveFromCart}
-          onCheckout={() => {
-            if (cartItems.length > 0) {
-              setCheckoutItems(cartItems);
-            }
-          }}
+          onCheckout={() => requestCartCheckout(cartItems)}
           onBrowseProducts={() => handleNavigate('products')}
+          settings={settings}
+          isAuthenticated={Boolean(authUser)}
+          onCreateAccount={() => {
+            setAuthModalMode('register');
+            setAuthRegisterRole('user');
+            setIsAuthOpen(true);
+          }}
         />
       )}
 
@@ -971,7 +1026,23 @@ export default function App() {
                           }
                           className="btn-zeek-orange w-full py-3 rounded-xl text-xs font-extrabold uppercase tracking-wider"
                         >
-                          Access Your Product / Delivery
+                          Access Product
+                        </button>
+                      )}
+                      {!authUser && paystackVerifyState.order && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const emailToPrefill = paystackVerifyState.order?.customerEmail;
+                            setPaystackVerifyState(null);
+                            openCreateAccount(emailToPrefill);
+                          }}
+                          className="w-full py-2.5 rounded-xl bg-[#061B45] hover:bg-[#0B2A66] text-white text-xs font-bold transition-colors"
+                        >
+                          {settings.registrationBonusEnabled !== false &&
+                          Number(settings.registrationBonusLocalNgn ?? 0) > 0
+                            ? `Create Free Account (Claim ₦${Number(settings.registrationBonusLocalNgn).toLocaleString('en-NG')} Bonus)`
+                            : 'Create Free Account to Save Order'}
                         </button>
                       )}
                       <button
@@ -1016,6 +1087,7 @@ export default function App() {
           initialRegisterRole={authRegisterRole}
           initialResetEmail={resetDeepLink?.email || ''}
           initialResetToken={resetDeepLink?.token || ''}
+          initialEmail={prefillAuthEmail}
           authToken={authToken}
           authUser={authUser}
           settings={settings}
@@ -1026,12 +1098,13 @@ export default function App() {
           onClose={() => {
             setIsAuthOpen(false);
             setResetDeepLink(null);
+            setPrefillAuthEmail('');
           }}
         />
       )}
 
-      {/* Mandatory Store Gate when requireAuthForStore is enabled and visitor is not verified */}
-      {settings.requireAuthForStore !== false &&
+      {/* Mandatory Store Gate ONLY when admin explicitly enables requireAuthForStore */}
+      {settings.requireAuthForStore === true &&
         (!authToken || !authUser || (!authUser.isVerified && authUser.role !== 'admin')) &&
         currentTab !== 'delivery' &&
         currentTab !== 'preferences' &&
@@ -1082,6 +1155,24 @@ export default function App() {
           onRefreshPublicData={loadStoreData}
         />
       )}
+      {/* Subtle non-intrusive member conversion toast for signed-out visitors */}
+      <MemberValuePromoToast
+        settings={settings}
+        isAuthenticated={Boolean(authUser)}
+        suppressed={Boolean(
+          checkoutProduct ||
+            checkoutItems?.length ||
+            isAuthOpen ||
+            isCartOpen ||
+            isAdminOpen ||
+            isCustomerDashboardOpen ||
+            isLookupOpen ||
+            paystackVerifyState ||
+            currentTab === 'delivery' ||
+            currentTab === 'preferences'
+        )}
+        onCreateAccount={() => openCreateAccount()}
+      />
     </div>
   );
 }

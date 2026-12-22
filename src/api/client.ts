@@ -42,6 +42,7 @@ import {
   WalletDeposit,
   WalletSummary,
   WalletType,
+  TutorialVideo,
 } from '../types';
 
 export class ApiRequestError extends Error {
@@ -159,6 +160,16 @@ const apiFetch = async (input: string, init?: RequestInit): Promise<Response> =>
   return res;
 };
 
+export interface WebsiteMetadata {
+  url: string;
+  normalizedUrl: string;
+  hostname: string;
+  title: string;
+  description: string;
+  faviconUrl: string | null;
+  siteName: string;
+}
+
 export interface BootstrapResponse {
   products: Product[];
   allProducts: Product[];
@@ -169,6 +180,7 @@ export interface BootstrapResponse {
   settings: SiteSettings;
   faqs: FAQItem[];
   policies: LegalPolicies;
+  tutorialVideos?: TutorialVideo[];
 }
 
 export const api = {
@@ -1203,6 +1215,8 @@ export const api = {
       duration: string;
       destinationType: DestinationType;
       destinationUrl: string;
+      externalTargetUrl?: string;
+      fallbackNotice?: string;
       whatsappMessage?: string;
       digitalAssetId?: string;
       digitalFileName?: string;
@@ -2084,6 +2098,105 @@ export const api = {
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || 'Failed to load user dashboard');
     return json;
+  },
+
+  async fetchWebsiteMetadata(url: string): Promise<WebsiteMetadata> {
+    const res = await apiFetch(apiUrl(`/api/utils/url-metadata?url=${encodeURIComponent(url)}`));
+    const json = await res.json();
+    if (!res.ok || !json.metadata) {
+      throw new Error(json.error || 'Could not detect website details');
+    }
+    return json.metadata as WebsiteMetadata;
+  },
+
+  // --- Homepage YouTube Tutorial Videos ---
+  async getPublicTutorials(): Promise<TutorialVideo[]> {
+    const res = await apiFetch(apiUrl('/api/tutorials'));
+    const json = await res.json();
+    if (!res.ok) return [];
+    return (json.videos || []) as TutorialVideo[];
+  },
+
+  async getAdminTutorials(token: string): Promise<TutorialVideo[]> {
+    const res = await apiFetch(apiUrl('/api/admin/tutorials'), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Failed to load tutorial videos');
+    return (json.videos || []) as TutorialVideo[];
+  },
+
+  async previewAdminTutorial(
+    token: string,
+    youtubeUrl: string
+  ): Promise<{ videoId: string; youtubeUrl: string; thumbnailUrl: string; title: string; authorName?: string }> {
+    const res = await apiFetch(apiUrl('/api/admin/tutorials/preview'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ youtubeUrl }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.preview) {
+      throw new Error(json.error || 'Could not preview YouTube link');
+    }
+    return json.preview;
+  },
+
+  async createAdminTutorial(
+    token: string,
+    data: {
+      youtubeUrl: string;
+      title?: string;
+      description?: string;
+      displayOrder?: number;
+      isPublished?: boolean;
+    }
+  ): Promise<TutorialVideo> {
+    const res = await apiFetch(apiUrl('/api/admin/tutorials'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(data),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.video) {
+      throw new Error(json.error || 'Failed to add tutorial video');
+    }
+    return json.video as TutorialVideo;
+  },
+
+  async updateAdminTutorial(
+    token: string,
+    id: string,
+    data: Partial<Pick<TutorialVideo, 'youtubeUrl' | 'title' | 'description' | 'displayOrder' | 'isPublished'>>
+  ): Promise<TutorialVideo> {
+    const res = await apiFetch(apiUrl(`/api/admin/tutorials/${encodeURIComponent(id)}`), {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(data),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.video) {
+      throw new Error(json.error || 'Failed to update tutorial video');
+    }
+    return json.video as TutorialVideo;
+  },
+
+  async deleteAdminTutorial(token: string, id: string): Promise<void> {
+    const res = await apiFetch(apiUrl(`/api/admin/tutorials/${encodeURIComponent(id)}`), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Failed to delete tutorial video');
   },
 };
 

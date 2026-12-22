@@ -8,8 +8,9 @@ import {
   ShoppingBag,
   X,
   Filter,
+  UserPlus,
 } from 'lucide-react';
-import { Product } from '../types';
+import { Product, SiteSettings } from '../types';
 import { ProductCard } from '../components/ProductCard';
 import { api } from '../api/client';
 
@@ -21,6 +22,9 @@ interface ProductsPageProps {
   onViewDetails: (product: Product) => void;
   onWhatsAppEnquiry: (product: Product) => void;
   onAddToCart: (product: Product) => void;
+  settings?: SiteSettings;
+  isAuthenticated?: boolean;
+  onCreateAccount?: () => void;
 }
 
 export const ProductsPage: React.FC<ProductsPageProps> = ({
@@ -31,6 +35,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   onViewDetails,
   onWhatsAppEnquiry,
   onAddToCart,
+  settings,
+  isAuthenticated = false,
+  onCreateAccount,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory || 'All Tools');
@@ -134,6 +141,35 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             Browse our available collection of AI tools, creative software, productivity applications, and digital subscriptions at subsidized rates.
           </p>
         </div>
+
+        {/* Non-intrusive Registration Bonus Prompt for signed-out visitors */}
+        {!isAuthenticated &&
+          onCreateAccount &&
+          settings?.registrationBonusEnabled !== false &&
+          Number(settings?.registrationBonusLocalNgn ?? 0) > 0 && (
+            <div className="bg-gradient-to-r from-[#061B45] to-[#0c2a63] text-white rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm border border-[#0c2a63]">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#FF7900]/20 text-[#FF9200] flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <p className="text-xs sm:text-sm font-medium leading-snug">
+                  Create an account today and receive a{' '}
+                  <strong className="text-[#FF9200]">
+                    ₦{Number(settings?.registrationBonusLocalNgn).toLocaleString('en-NG')}
+                  </strong>{' '}
+                  registration bonus toward your first software purchase!
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onCreateAccount}
+                className="btn-zeek-orange px-4 py-2 rounded-xl text-[11px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto shrink-0"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Create Account</span>
+              </button>
+            </div>
+          )}
 
         {/* Filter & Search Bar Toolbar */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm space-y-4">

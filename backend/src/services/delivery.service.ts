@@ -64,6 +64,15 @@ const ensureStorageDir = () => {
   }
 };
 
+const resolveSafeDigitalFilePath = (storedFileName: string): string | null => {
+  const cleanName = path.basename(String(storedFileName || ''));
+  if (!cleanName || cleanName === '.' || cleanName === '..') return null;
+  const baseDir = path.resolve(DIGITAL_PRODUCTS_DIR);
+  const resolved = path.resolve(baseDir, cleanName);
+  if (!resolved.startsWith(baseDir + path.sep)) return null;
+  return resolved;
+};
+
 const interpolateVariables = (
   template: string,
   vars: {
@@ -90,6 +99,8 @@ export interface ResolvedDestinationItem {
   duration: string;
   destinationType: DestinationType;
   destinationUrl: string;
+  externalTargetUrl?: string;
+  fallbackNotice?: string;
   whatsappMessage?: string;
   digitalAssetId?: string;
   digitalFileName?: string;
@@ -240,7 +251,7 @@ export const deliveryService = {
       if (hasAsset) {
         return {
           destinationType: 'digital_download',
-          destinationUrl: `${appBase}/api/delivery/download/${encodeURIComponent(params.downloadToken)}`,
+          destinationUrl: `/api/delivery/download/${encodeURIComponent(params.downloadToken)}`,
           digitalAssetId: prodCfg?.digitalAssetId,
           digitalFileName: prodCfg?.digitalFileName,
         };
@@ -527,7 +538,14 @@ export const deliveryService = {
     const productMap = new Map<string, Product>();
     for (const p of products) productMap.set(p.id, p as Product);
 
-    const assetIds = records.map((r) => r.digitalAssetId).filter(Boolean) as string[];
+    const assetIds = Array.from(
+      new Set(
+        [
+          ...records.map((r) => r.digitalAssetId),
+          ...products.map((p) => (p as Product).deliveryConfig?.digitalAssetId),
+        ].filter(Boolean) as string[]
+      )
+    );
     const assets = assetIds.length
       ? await DigitalAssetModel.find({ id: { $in: assetIds } }).lean()
       : [];
@@ -536,36 +554,59 @@ export const deliveryService = {
 
     const items: ResolvedDestinationItem[] = records.map((rec) => {
       const prod = productMap.get(rec.productId) || null;
-      const asset = rec.digitalAssetId ? assetMap.get(rec.digitalAssetId) : undefined;
+      const effectiveAssetId = prod?.deliveryConfig?.digitalAssetId || rec.digitalAssetId;
+      const asset = effectiveAssetId ? assetMap.get(effectiveAssetId) : undefined;
+      const itemSummary = {
+        productId: rec.productId,
+        productName: rec.productName,
+        duration: order.items.find((i) => i.productId === rec.productId)?.duration || '',
+      };
       const resolved = this.resolveSingleProductDestination({
         product: prod,
         order: order as Order,
-        itemSummary: {
-          productId: rec.productId,
-          productName: rec.productName,
-          duration: order.items.find((i) => i.productId === rec.productId)?.duration || '',
-        },
+        itemSummary,
         settings,
         downloadToken: rec.downloadToken,
       });
 
-      const appBase = getPublicAppUrl();
+      let finalType: DestinationType = resolved.destinationType;
+      let fallbackNotice: string | undefined;
+      let externalTargetUrl: string | undefined;
+
+      if (finalType === 'digital_download') {
+        const safePath = asset ? resolveSafeDigitalFilePath(asset.storedFileName) : null;
+        const fileExists = Boolean(safePath && fs.existsSync(safePath));
+        if (!fileExists) {
+          // Gracefully fall back to default WhatsApp redirect when no file is available on disk
+          finalType = 'whatsapp';
+          fallbackNotice =
+            'Your downloadable file is currently being delivered directly via WhatsApp support. Click below to receive instant access.';
+        }
+      } else if (finalType === 'custom_url' && isSafeHttpUrl(resolved.destinationUrl)) {
+        externalTargetUrl = resolved.destinationUrl;
+      }
+
       const accessUrl =
-        resolved.destinationType === 'digital_download'
-          ? `${appBase}/api/delivery/download/${encodeURIComponent(rec.downloadToken)}`
-          : `${appBase}/api/delivery/redirect/${encodeURIComponent(rec.downloadToken)}`;
+        finalType === 'digital_download'
+          ? `/api/delivery/download/${encodeURIComponent(rec.downloadToken)}`
+          : `/api/delivery/redirect/${encodeURIComponent(rec.downloadToken)}`;
 
       return {
         productId: rec.productId,
         productName: rec.productName,
-        duration: order.items.find((i) => i.productId === rec.productId)?.duration || '',
-        destinationType: resolved.destinationType,
+        duration: itemSummary.duration,
+        destinationType: finalType,
         destinationUrl: rec.downloadEnabled ? accessUrl : '',
+        externalTargetUrl: rec.downloadEnabled ? externalTargetUrl : undefined,
+        fallbackNotice,
         whatsappMessage: resolved.whatsappMessage,
-        digitalAssetId: resolved.digitalAssetId,
-        digitalFileName: asset?.originalFileName || rec.digitalFileName,
-        digitalMimeType: asset?.mimeType,
-        digitalFileSize: asset?.sizeBytes,
+        digitalAssetId: finalType === 'digital_download' ? resolved.digitalAssetId : undefined,
+        digitalFileName:
+          finalType === 'digital_download'
+            ? asset?.originalFileName || rec.digitalFileName
+            : undefined,
+        digitalMimeType: finalType === 'digital_download' ? asset?.mimeType : undefined,
+        digitalFileSize: finalType === 'digital_download' ? asset?.sizeBytes : undefined,
         downloadToken: rec.downloadToken,
         downloadEnabled: rec.downloadEnabled,
         downloadCount: rec.downloadCount,
@@ -624,18 +665,52 @@ export const deliveryService = {
       throw new ApiError(403, 'Download access for this order has been temporarily disabled by Admin.');
     }
 
-    if (!record.digitalAssetId) {
-      throw new ApiError(404, 'No digital file is currently attached to this product.');
+    const redirectToWhatsappFallback = async () => {
+      const settings = await cmsService.getSettings();
+      const product = await ProductModel.findOne({ id: record.productId }).lean();
+      const waResolved = this.resolveSingleProductDestination({
+        product: {
+          ...(product ? (product as Product) : {}),
+          deliveryConfig: { destinationType: 'whatsapp' },
+        },
+        order: order as Order,
+        itemSummary: {
+          productId: record.productId,
+          productName: record.productName,
+          duration: order.items.find((i) => i.productId === record.productId)?.duration || '',
+        },
+        settings: {
+          ...settings,
+          postPaymentConfig: {
+            ...DEFAULT_POST_PAYMENT_CONFIG,
+            ...(settings.postPaymentConfig || {}),
+            defaultDestinationType: 'whatsapp',
+          },
+        },
+        downloadToken: record.downloadToken,
+      });
+      res.redirect(302, waResolved.destinationUrl);
+    };
+
+    const productDoc = await ProductModel.findOne({ id: record.productId }).lean();
+    const effectiveAssetId =
+      (productDoc as Product | null)?.deliveryConfig?.digitalAssetId || record.digitalAssetId;
+
+    if (!effectiveAssetId) {
+      await redirectToWhatsappFallback();
+      return;
     }
 
-    const asset = await DigitalAssetModel.findOne({ id: record.digitalAssetId }).lean();
+    const asset = await DigitalAssetModel.findOne({ id: effectiveAssetId }).lean();
     if (!asset) {
-      throw new ApiError(404, 'Digital asset file record no longer exists.');
+      await redirectToWhatsappFallback();
+      return;
     }
 
-    const fullPath = path.join(DIGITAL_PRODUCTS_DIR, path.basename(asset.storedFileName));
-    if (!fs.existsSync(fullPath)) {
-      throw new ApiError(404, 'Digital product file is missing on server storage.');
+    const fullPath = resolveSafeDigitalFilePath(asset.storedFileName);
+    if (!fullPath || !fs.existsSync(fullPath)) {
+      await redirectToWhatsappFallback();
+      return;
     }
 
     const now = new Date().toISOString();
@@ -673,7 +748,9 @@ export const deliveryService = {
     const stream = fs.createReadStream(fullPath);
     stream.on('error', () => {
       if (!res.headersSent) {
-        res.status(500).json({ success: false, error: 'Failed to stream digital file.' });
+        redirectToWhatsappFallback().catch(() => {
+          res.status(500).json({ success: false, error: 'Failed to stream digital file.' });
+        });
       } else {
         res.end();
       }
@@ -712,8 +789,59 @@ export const deliveryService = {
       }
     );
 
-    if (record.destinationType === 'digital_download') {
-      return `${getPublicAppUrl()}/api/delivery/download/${encodeURIComponent(record.downloadToken)}`;
+    // Always re-resolve against the live product configuration and SiteSettings so admin edits apply immediately
+    const [settings, product] = await Promise.all([
+      cmsService.getSettings(),
+      ProductModel.findOne({ id: record.productId }).lean(),
+    ]);
+
+    const itemSummary = {
+      productId: record.productId,
+      productName: record.productName,
+      duration: order.items.find((i) => i.productId === record.productId)?.duration || '',
+    };
+
+    const resolved = this.resolveSingleProductDestination({
+      product: (product as Product | null) || null,
+      order: order as Order,
+      itemSummary,
+      settings,
+      downloadToken: record.downloadToken,
+    });
+
+    if (resolved.destinationType === 'digital_download') {
+      const effectiveAssetId =
+        (product as Product | null)?.deliveryConfig?.digitalAssetId || record.digitalAssetId;
+      const asset = effectiveAssetId
+        ? await DigitalAssetModel.findOne({ id: effectiveAssetId }).lean()
+        : null;
+      const safePath = asset ? resolveSafeDigitalFilePath(asset.storedFileName) : null;
+      if (safePath && fs.existsSync(safePath)) {
+        return `/api/delivery/download/${encodeURIComponent(record.downloadToken)}`;
+      }
+      // Missing digital file -> gracefully redirect to default WhatsApp link
+      const waFallback = this.resolveSingleProductDestination({
+        product: {
+          ...(product ? (product as Product) : {}),
+          deliveryConfig: { destinationType: 'whatsapp' },
+        },
+        order: order as Order,
+        itemSummary,
+        settings: {
+          ...settings,
+          postPaymentConfig: {
+            ...DEFAULT_POST_PAYMENT_CONFIG,
+            ...(settings.postPaymentConfig || {}),
+            defaultDestinationType: 'whatsapp',
+          },
+        },
+        downloadToken: record.downloadToken,
+      });
+      return waFallback.destinationUrl;
+    }
+
+    if (resolved.destinationUrl && isSafeHttpUrl(resolved.destinationUrl)) {
+      return resolved.destinationUrl;
     }
 
     if (record.destinationUrl && isSafeHttpUrl(record.destinationUrl)) {

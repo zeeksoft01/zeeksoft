@@ -5,7 +5,16 @@ import { ProductCarousel } from '../components/ProductCarousel';
 import { ProductCard } from '../components/ProductCard';
 import { ReviewsSlider } from '../components/ReviewsSlider';
 import { FaqSection } from '../components/FaqSection';
-import { Product, SiteSettings, HeroSlide, BenefitCard, CustomerReview, FAQItem } from '../types';
+import { HomepageTutorialsSection } from '../components/HomepageTutorialsSection';
+import {
+  Product,
+  SiteSettings,
+  HeroSlide,
+  BenefitCard,
+  CustomerReview,
+  FAQItem,
+  TutorialVideo,
+} from '../types';
 import {
   ArrowRight,
   Sparkles,
@@ -16,6 +25,10 @@ import {
   UserPlus,
   BookOpen,
   Link2,
+  Gift,
+  Wallet,
+  FolderCheck,
+  TrendingUp,
 } from 'lucide-react';
 
 interface HomePageProps {
@@ -24,6 +37,7 @@ interface HomePageProps {
   benefitCards: BenefitCard[];
   reviews: CustomerReview[];
   faqs: FAQItem[];
+  tutorialVideos?: TutorialVideo[];
   settings: SiteSettings;
   onNavigate: (tab: string, filter?: string) => void;
   onBuyNow: (product: Product) => void;
@@ -42,6 +56,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   benefitCards,
   reviews,
   faqs,
+  tutorialVideos = [],
   settings,
   onNavigate,
   onBuyNow,
@@ -70,36 +85,106 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* 2. Interactive Trust & Benefits Section */}
       <BenefitsSection cards={benefitCards} />
 
-      {/* 2B. Create Account Callout (shown to signed-out visitors) */}
-      {!isAuthenticated && onCreateAccount && (
-        <section className="py-10 bg-[#F8FAFC] border-y border-slate-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
-              <div className="space-y-1.5 max-w-2xl">
-                <span className="text-[11px] font-extrabold uppercase tracking-widest text-[#FF7900] block">
-                  Get Started Free
-                </span>
-                <h2 className="text-xl sm:text-2xl font-black text-[#061B45] tracking-tight">
-                  Create Your Zeek Softwares Account
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Track your orders, access verified software deliveries, manage your wallet balance, and unlock affiliate earnings from one secure portal.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={onCreateAccount}
-                  className="btn-zeek-orange px-6 py-3.5 rounded-xl text-xs sm:text-sm font-extrabold uppercase tracking-wider inline-flex items-center gap-2 whitespace-nowrap shadow-md"
-                >
-                  <UserPlus className="w-4 h-4" />
-                  <span>Create Account</span>
-                </button>
+      {/* 2B. Create Account & Registration Bonus Callout (shown to signed-out visitors) */}
+      {!isAuthenticated && onCreateAccount && (() => {
+        const bonusEnabled = settings.registrationBonusEnabled !== false;
+        const bonusAmount = Math.max(0, Number(settings.registrationBonusLocalNgn ?? 500));
+        const memberPerks = [
+          {
+            icon: Gift,
+            title:
+              bonusEnabled && bonusAmount > 0
+                ? `₦${bonusAmount.toLocaleString('en-NG')} Welcome Bonus`
+                : 'Member-Only Perks',
+            subtitle:
+              bonusEnabled && bonusAmount > 0
+                ? 'Credited after email verification'
+                : 'Unlock subscriber-only offers',
+          },
+          {
+            icon: Wallet,
+            title: '1-Click Wallet Checkout',
+            subtitle: 'Fund once, buy instantly in NGN or USD',
+          },
+          {
+            icon: FolderCheck,
+            title: 'Order & Download Vault',
+            subtitle: 'Re-access every license & file anytime',
+          },
+          {
+            icon: TrendingUp,
+            title: 'Deals & Referral Rewards',
+            subtitle: 'Exclusive discounts & affiliate payouts',
+          },
+        ];
+        return (
+          <section className="py-10 bg-[#F8FAFC] border-y border-slate-200">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+              <div className="bg-gradient-to-br from-[#061B45] via-[#0B2A66] to-[#061B45] rounded-3xl border border-[#143977] shadow-xl p-6 sm:p-8 lg:p-10 text-white space-y-6">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                  <div className="space-y-2 max-w-2xl">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-widest text-[#FF9200]">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        {bonusEnabled && bonusAmount > 0
+                          ? 'Optional Member Benefits • Welcome Bonus Inside'
+                          : 'Optional Member Benefits'}
+                      </span>
+                    </span>
+                    <h2 className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight">
+                      {bonusEnabled && bonusAmount > 0
+                        ? `Unlock Your ₦${bonusAmount.toLocaleString('en-NG')} Bonus & Faster Member Checkout`
+                        : 'Get More From Every Purchase With a Free Account'}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                      You can browse and buy anytime as a guest — no registration required. Create a free account in under 30 seconds to enjoy member bonuses, instant wallet purchases, saved downloads, and early access to flash deals.
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-start lg:items-end gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={onCreateAccount}
+                      className="btn-zeek-orange px-6 py-3.5 rounded-xl text-xs sm:text-sm font-extrabold uppercase tracking-wider inline-flex items-center gap-2 whitespace-nowrap shadow-md"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      <span>
+                        {bonusEnabled && bonusAmount > 0
+                          ? `Claim ₦${bonusAmount.toLocaleString('en-NG')} Bonus`
+                          : 'Create Free Account'}
+                      </span>
+                    </button>
+                    <span className="text-[11px] text-slate-300">
+                      Free forever · Shop freely as a guest anytime
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-white/10">
+                  {memberPerks.map((perk) => {
+                    const PerkIcon = perk.icon;
+                    return (
+                      <div
+                        key={perk.title}
+                        className="flex items-start gap-3 rounded-2xl bg-white/5 border border-white/10 px-4 py-3"
+                      >
+                        <div className="w-8 h-8 rounded-xl bg-[#FF7900]/20 text-[#FF9200] flex items-center justify-center shrink-0">
+                          <PerkIcon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-white">{perk.title}</div>
+                          <div className="text-[11px] text-slate-300 leading-snug">
+                            {perk.subtitle}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-          </div>
-        </section>
-      )}
+          </section>
+        );
+      })()}
 
       {/* 3. Revolution-Style Product Slider */}
       <ProductCarousel
@@ -148,6 +233,9 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
         </div>
       </section>
+
+      {/* 4B. Admin-Managed YouTube Video Tutorials Gallery */}
+      <HomepageTutorialsSection videos={tutorialVideos} />
 
       {/* 5. Customer Reviews Slider */}
       <ReviewsSlider reviews={reviews} />

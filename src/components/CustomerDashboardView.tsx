@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   Wallet,
@@ -25,6 +25,7 @@ import {
 import { Affiliate, CustomerDashboardData, SystemUser } from '../types';
 import { api } from '../api/client';
 import { COUNTRY_CURRENCIES, formatCurrencyAmount } from '../utils/currency';
+import { WebsiteLinkPreview } from './WebsiteLinkPreview';
 
 interface CustomerDashboardViewProps {
   isOpen: boolean;
@@ -85,23 +86,58 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
   const [accountName, setAccountName] = useState('');
   const [isActivatingAff, setIsActivatingAff] = useState(false);
 
-  const loadDashboard = async () => {
-    setLoading(true);
-    setError('');
+  const pendingIdsRef = useRef<Set<string>>(new Set());
+
+  const loadDashboard = async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const res = await api.getCustomerDashboard(authToken);
+
+      // Detect any pending deposit that was just approved by Admin (no manual refresh required)
+      const prevPending = pendingIdsRef.current;
+      const newlyApproved = (res.deposits || []).filter(
+        (d) => prevPending.has(d.id) && d.status === 'approved'
+      );
+      pendingIdsRef.current = new Set(
+        (res.deposits || []).filter((d) => d.status === 'pending').map((d) => d.id)
+      );
+
+      if (newlyApproved.length > 0) {
+        const latest = newlyApproved[0];
+        const amtLabel =
+          latest.walletType === 'usd'
+            ? `$${Number(latest.usdAmount || latest.amount || 0).toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}`
+            : formatCurrencyAmount(latest.amount, latest.currency || res.wallet.localCurrency);
+        setNotice(
+          `Your ${latest.walletType === 'usd' ? 'USD' : 'Local'} wallet deposit of ${amtLabel} has been confirmed and credited! Returning you to your wallet overview.`
+        );
+        setActiveTab('overview');
+      }
+
       setData(res);
-      setProfileName(res.user.fullName || res.user.name || '');
-      setProfilePhone(res.user.phone || '');
-      setProfileCountry(res.user.countryCode || 'NG');
+      if (!silent) {
+        setProfileName(res.user.fullName || res.user.name || '');
+        setProfilePhone(res.user.phone || '');
+        setProfileCountry(res.user.countryCode || 'NG');
+      }
       if (!selectedNetwork && res.settings.usdtNetworks?.length) {
         setSelectedNetwork(res.settings.usdtNetworks[0].network);
       }
       onAuthUpdated({ token: authToken, user: res.user, affiliate: res.affiliate });
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to load your dashboard.');
+      if (!silent) {
+        setError(err instanceof Error ? err.message : 'Failed to load your dashboard.');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   };
 
@@ -112,6 +148,34 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
       loadDashboard();
     }
   }, [isOpen, authToken, initialTab]);
+
+  // Silent auto-refresh on window focus & every 15s while a deposit is pending
+  useEffect(() => {
+    if (!isOpen || !authToken) return;
+    const handleFocus = () => {
+      loadDashboard(true);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        loadDashboard(true);
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    const hasPending = Boolean(data?.deposits?.some((d) => d.status === 'pending'));
+    const interval = hasPending
+      ? window.setInterval(() => {
+          loadDashboard(true);
+        }, 15000)
+      : undefined;
+
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (interval) window.clearInterval(interval);
+    };
+  }, [isOpen, authToken, data?.deposits]);
 
   if (!isOpen) return null;
 
@@ -147,7 +211,7 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
     }
     setIsInitializingLocal(true);
     try {
-      const callbackUrl = `${window.location.origin}/`;
+      const callbackUrl = `${window.location.origin}/?wallet_return=1&type=local_wallet`;
       const res = await api.initializeLocalWalletFunding(authToken, amt, callbackUrl);
       if (res.authorizationUrl) {
         window.location.href = res.authorizationUrl;
@@ -277,7 +341,7 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={loadDashboard}
+              onClick={() => loadDashboard()}
               title="Refresh Dashboard"
               className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors"
             >
@@ -355,11 +419,20 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
             </div>
           )}
           {notice && (
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-start justify-between gap-2">
-              <span>{notice}</span>
-              <button type="button" onClick={() => setNotice('')} className="shrink-0">
-                <X className="w-4 h-4" />
-              </button>
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+              <span className="flex-1 min-w-[200px]">{notice}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold uppercase tracking-wide"
+                >
+                  Back to Store
+                </button>
+                <button type="button" onClick={() => setNotice('')} className="shrink-0 p-0.5">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -727,33 +800,47 @@ export const CustomerDashboardView: React.FC<CustomerDashboardViewProps> = ({
                               )}
 
                               {ord.paymentStatus === 'paid' && ordDeliveries.length > 0 && (
-                                <div className="flex flex-wrap gap-2">
-                                  {ordDeliveries.map((del) => (
-                                    <a
-                                      key={del.id}
-                                      href={
-                                        del.destinationType === 'custom_url' && del.destinationUrl
-                                          ? del.destinationUrl
-                                          : `/delivery/${encodeURIComponent(ord.id)}?token=${encodeURIComponent(
-                                              del.downloadToken
-                                            )}`
-                                      }
-                                      target={del.destinationType === 'custom_url' ? '_blank' : undefined}
-                                      rel={del.destinationType === 'custom_url' ? 'noopener noreferrer' : undefined}
-                                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#061B45] hover:bg-[#0c2a63] text-white text-xs font-bold transition-colors"
-                                    >
-                                      {del.destinationType === 'digital_download' ? (
-                                        <Download className="w-3.5 h-3.5 text-[#FF9200]" />
-                                      ) : (
-                                        <ExternalLink className="w-3.5 h-3.5 text-[#FF9200]" />
-                                      )}
-                                      <span>
-                                        {del.destinationType === 'digital_download'
-                                          ? `Download ${del.productName}`
-                                          : `Access ${del.productName}`}
-                                      </span>
-                                    </a>
-                                  ))}
+                                <div className="space-y-2.5">
+                                  <div className="flex flex-wrap gap-2">
+                                    {ordDeliveries.map((del) => {
+                                      const isDownload = del.destinationType === 'digital_download';
+                                      const href = isDownload
+                                        ? `/api/delivery/download/${encodeURIComponent(del.downloadToken)}`
+                                        : `/api/delivery/redirect/${encodeURIComponent(del.downloadToken)}`;
+                                      return (
+                                        <a
+                                          key={del.id}
+                                          href={href}
+                                          download={isDownload ? del.digitalFileName || true : undefined}
+                                          target={!isDownload ? '_blank' : undefined}
+                                          rel={!isDownload ? 'noopener noreferrer' : undefined}
+                                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#061B45] hover:bg-[#0c2a63] text-white text-xs font-bold transition-colors"
+                                        >
+                                          {isDownload ? (
+                                            <Download className="w-3.5 h-3.5 text-[#FF9200]" />
+                                          ) : (
+                                            <ExternalLink className="w-3.5 h-3.5 text-[#FF9200]" />
+                                          )}
+                                          <span>
+                                            {isDownload
+                                              ? `Download ${del.productName}`
+                                              : del.destinationType === 'custom_url'
+                                              ? 'Access Product'
+                                              : `Access ${del.productName}`}
+                                          </span>
+                                        </a>
+                                      );
+                                    })}
+                                  </div>
+                                  {ordDeliveries
+                                    .filter((d) => d.destinationType === 'custom_url' && d.destinationUrl)
+                                    .map((d) => (
+                                      <WebsiteLinkPreview
+                                        key={`preview-${d.id}`}
+                                        url={d.destinationUrl}
+                                        compact
+                                      />
+                                    ))}
                                 </div>
                               )}
                             </div>

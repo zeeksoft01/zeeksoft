@@ -11,9 +11,12 @@ import {
   ArrowLeft,
   FileArchive,
   Clock,
+  Sparkles,
+  UserPlus,
 } from 'lucide-react';
 import { SiteSettings } from '../types';
 import { api } from '../api/client';
+import { WebsiteLinkPreview } from '../components/WebsiteLinkPreview';
 
 interface ProductDeliveryPageProps {
   orderId: string;
@@ -21,6 +24,8 @@ interface ProductDeliveryPageProps {
   initialEmail?: string;
   settings: SiteSettings;
   onNavigateHome: () => void;
+  isAuthenticated?: boolean;
+  onCreateAccount?: (prefillEmail?: string) => void;
 }
 
 export const ProductDeliveryPage: React.FC<ProductDeliveryPageProps> = ({
@@ -29,6 +34,8 @@ export const ProductDeliveryPage: React.FC<ProductDeliveryPageProps> = ({
   initialEmail,
   settings,
   onNavigateHome,
+  isAuthenticated = false,
+  onCreateAccount,
 }) => {
   const [token] = useState(initialToken || '');
   const [emailInput, setEmailInput] = useState(initialEmail || '');
@@ -38,6 +45,7 @@ export const ProductDeliveryPage: React.FC<ProductDeliveryPageProps> = ({
   const [bundle, setBundle] = useState<Awaited<ReturnType<typeof api.getOrderDeliveryBundle>> | null>(
     null
   );
+  const [autoDownloadStarted, setAutoDownloadStarted] = useState(false);
 
   const loadDelivery = async (verifyEmail?: string) => {
     setLoading(true);
@@ -64,6 +72,40 @@ export const ProductDeliveryPage: React.FC<ProductDeliveryPageProps> = ({
   useEffect(() => {
     loadDelivery(initialEmail);
   }, [orderId, initialToken]);
+
+  // Auto-initiate file download once per order token when a paid digital_download item is available
+  useEffect(() => {
+    if (!bundle?.paid) return;
+    const downloadItems = bundle.items.filter(
+      (it) => it.downloadEnabled && it.destinationType === 'digital_download' && it.destinationUrl
+    );
+    if (downloadItems.length === 0) return;
+
+    const sessionKey = `zeek_autodl_${bundle.order.id}_${downloadItems.map((i) => i.downloadToken).join('_')}`;
+    try {
+      if (sessionStorage.getItem(sessionKey)) return;
+      sessionStorage.setItem(sessionKey, '1');
+    } catch {}
+
+    setAutoDownloadStarted(true);
+    const timers: number[] = [];
+    downloadItems.forEach((item, idx) => {
+      const t = window.setTimeout(() => {
+        const anchor = document.createElement('a');
+        anchor.href = item.destinationUrl;
+        anchor.setAttribute('download', item.digitalFileName || '');
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      }, 350 + idx * 500);
+      timers.push(t);
+    });
+
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [bundle]);
 
   const handleVerifySubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -247,88 +289,132 @@ export const ProductDeliveryPage: React.FC<ProductDeliveryPageProps> = ({
                 </div>
 
                 <div className="space-y-4">
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                    Your Purchased Product Access ({bundle.items.length})
-                  </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                      Your Purchased Product Access ({bundle.items.length})
+                    </h3>
+                    {autoDownloadStarted && (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download started automatically — click below if needed</span>
+                      </span>
+                    )}
+                  </div>
 
                   {bundle.items.map((item) => (
                     <div
                       key={item.productId}
-                      className="border border-slate-200 rounded-2xl p-5 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      className="border border-slate-200 rounded-2xl p-5 bg-slate-50/70 space-y-3"
                     >
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="text-base font-black text-[#061B45]">
-                            {item.productName}
-                          </h4>
-                          {item.duration && (
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
-                              {item.duration}
-                            </span>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-base font-black text-[#061B45]">
+                              {item.productName}
+                            </h4>
+                            {item.duration && (
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                                {item.duration}
+                              </span>
+                            )}
+                          </div>
+
+                          {item.destinationType === 'digital_download' && item.digitalFileName && (
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                              <FileArchive className="w-4 h-4 text-[#FF7900]" />
+                              <span className="font-mono font-semibold">{item.digitalFileName}</span>
+                              {item.digitalFileSize ? (
+                                <span className="text-slate-400">
+                                  ({formatFileSize(item.digitalFileSize)})
+                                </span>
+                              ) : null}
+                            </div>
                           )}
+
+                          <p className="text-[11px] text-slate-500">
+                            {item.destinationType === 'digital_download' &&
+                              `Protected direct download • Downloaded ${item.downloadCount} time(s)`}
+                            {item.destinationType === 'custom_url' &&
+                              'Verified external access link — opens in a new browser tab'}
+                            {item.destinationType === 'whatsapp' &&
+                              (item.fallbackNotice ||
+                                'Direct WhatsApp activation support with prefilled order details')}
+                          </p>
                         </div>
 
-                        {item.destinationType === 'digital_download' && item.digitalFileName && (
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                            <FileArchive className="w-4 h-4 text-[#FF7900]" />
-                            <span className="font-mono font-semibold">{item.digitalFileName}</span>
-                            {item.digitalFileSize ? (
-                              <span className="text-slate-400">
-                                ({formatFileSize(item.digitalFileSize)})
-                              </span>
-                            ) : null}
-                          </div>
-                        )}
-
-                        <p className="text-[11px] text-slate-500">
-                          {item.destinationType === 'digital_download' &&
-                            `Protected direct download • Downloaded ${item.downloadCount} time(s)`}
-                          {item.destinationType === 'custom_url' &&
-                            'Verified external access portal'}
-                          {item.destinationType === 'whatsapp' &&
-                            'Direct WhatsApp activation support with prefilled order details'}
-                        </p>
+                        <div className="shrink-0">
+                          {!item.downloadEnabled ? (
+                            <span className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-red-100 text-red-700 text-xs font-bold">
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Access Revoked</span>
+                            </span>
+                          ) : item.destinationType === 'digital_download' ? (
+                            <a
+                              href={item.destinationUrl}
+                              download={item.digitalFileName || true}
+                              className="btn-zeek-orange px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 shadow-md"
+                            >
+                              <Download className="w-4 h-4" />
+                              <span>Download File</span>
+                            </a>
+                          ) : item.destinationType === 'custom_url' ? (
+                            <a
+                              href={item.destinationUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-zeek-orange px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 shadow-md"
+                            >
+                              <span>Access Product</span>
+                              <ExternalLink className="w-4 h-4" />
+                            </a>
+                          ) : (
+                            <a
+                              href={item.destinationUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-5 py-3 rounded-xl bg-[#16A34A] hover:bg-[#15803d] text-white text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 shadow-md transition-colors"
+                            >
+                              <MessageCircle className="w-4 h-4" />
+                              <span>Continue to WhatsApp</span>
+                            </a>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="shrink-0">
-                        {!item.downloadEnabled ? (
-                          <span className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-red-100 text-red-700 text-xs font-bold">
-                            <Lock className="w-3.5 h-3.5" />
-                            <span>Access Revoked</span>
-                          </span>
-                        ) : item.destinationType === 'digital_download' ? (
-                          <a
-                            href={item.destinationUrl}
-                            className="btn-zeek-orange px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 shadow-md"
-                          >
-                            <Download className="w-4 h-4" />
-                            <span>Download File</span>
-                          </a>
-                        ) : item.destinationType === 'custom_url' ? (
-                          <a
-                            href={item.destinationUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn-zeek-orange px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 shadow-md"
-                          >
-                            <span>Access Product Link</span>
-                            <ExternalLink className="w-4 h-4" />
-                          </a>
-                        ) : (
-                          <a
-                            href={item.destinationUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-5 py-3 rounded-xl bg-[#16A34A] hover:bg-[#15803d] text-white text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 shadow-md transition-colors"
-                          >
-                            <MessageCircle className="w-4 h-4" />
-                            <span>Continue to WhatsApp</span>
-                          </a>
-                        )}
-                      </div>
+                      {item.destinationType === 'custom_url' && item.externalTargetUrl && (
+                        <WebsiteLinkPreview url={item.externalTargetUrl} />
+                      )}
                     </div>
                   ))}
                 </div>
+
+                {!isAuthenticated && onCreateAccount && (
+                  <div className="rounded-2xl bg-gradient-to-r from-[#061B45] to-[#0B2A66] text-white p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-[#143977]">
+                    <div className="space-y-1 max-w-lg">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest text-[#FF9200]">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Optional Member Perk</span>
+                      </span>
+                      <h4 className="text-sm sm:text-base font-black">
+                        {settings.registrationBonusEnabled !== false &&
+                        Number(settings.registrationBonusLocalNgn ?? 0) > 0
+                          ? `Claim a ₦${Number(settings.registrationBonusLocalNgn).toLocaleString('en-NG')} bonus & save your purchases`
+                          : 'Save your order history in one free account'}
+                      </h4>
+                      <p className="text-xs text-slate-300">
+                        Enjoy faster wallet checkout, instant access to future downloads, member-only deals, and affiliate earnings.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onCreateAccount(emailInput.trim() || initialEmail || undefined)}
+                      className="btn-zeek-orange px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      <span>Create Free Account</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

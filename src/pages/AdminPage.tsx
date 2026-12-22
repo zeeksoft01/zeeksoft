@@ -73,6 +73,7 @@ import { AffiliateProgrammeAdmin } from '../components/admin/AffiliateProgrammeA
 import { EmailMarketingAdmin } from '../components/admin/EmailMarketingAdmin';
 import { ProductDeliveryAdmin } from '../components/admin/ProductDeliveryAdmin';
 import { AdminUsersPanel } from '../components/admin/AdminUsersPanel';
+import { TutorialVideosAdmin } from '../components/admin/TutorialVideosAdmin';
 
 interface AdminPageProps {
   authToken?: string | null;
@@ -108,6 +109,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     | 'email_marketing'
     | 'product_delivery'
     | 'hero'
+    | 'tutorials'
     | 'branding'
     | 'cms'
     | 'settings'
@@ -1039,6 +1041,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             { id: 'email_marketing', label: 'Email Marketing & CRM', icon: Send },
             { id: 'product_delivery', label: 'Payment & Delivery', icon: Download },
             { id: 'hero', label: 'Hero Slider Manager', icon: Sliders, count: slides.length },
+            { id: 'tutorials', label: 'Tutorial Videos', icon: PlayCircle },
             { id: 'branding', label: 'Brand Identity Settings', icon: Sparkles },
             { id: 'cms', label: 'CMS & Policies', icon: FileText },
             { id: 'settings', label: 'Payment & Business', icon: Settings },
@@ -1114,6 +1117,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               { id: 'email_marketing', label: 'Email Marketing' },
               { id: 'product_delivery', label: 'Delivery' },
               { id: 'hero', label: 'Hero Slider' },
+              { id: 'tutorials', label: 'Tutorials' },
               { id: 'branding', label: 'Brand Identity' },
               { id: 'cms', label: 'CMS' },
               { id: 'settings', label: 'Payment' },
@@ -1197,6 +1201,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               onRefreshPublicData={onRefreshPublicData}
               setSaveSuccessMsg={setSaveSuccessMsg}
               setSaveErrorMsg={setSaveErrorMsg}
+            />
+          )}
+
+          {/* DEDICATED TAB: HOMEPAGE YOUTUBE TUTORIAL VIDEOS */}
+          {activeTab === 'tutorials' && (
+            <TutorialVideosAdmin
+              authToken={token}
+              onChanged={onRefreshPublicData}
             />
           )}
 

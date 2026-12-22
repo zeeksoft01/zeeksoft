@@ -668,7 +668,10 @@ export const emailService = {
           } else {
             const text = await res.text().catch(() => '');
             liveCheck.brevoApiOk = false;
-            liveCheck.brevoError = `Brevo API returned HTTP ${res.status}${text ? `: ${text.slice(0, 160)}` : ''}`;
+            liveCheck.brevoError =
+              /unrecogni[sz]ed ip address|authorised_ips|authorized_ips|unauthorized ip/i.test(text)
+                ? 'Brevo blocked this server\'s dynamic IP address. Disable Authorized IPs at https://app.brevo.com/security/authorised_ips (recommended for dynamic cloud hosting).'
+                : `Brevo API returned HTTP ${res.status}${text ? `: ${text.slice(0, 160)}` : ''}`;
           }
         } catch (err) {
           liveCheck.brevoApiOk = false;
@@ -689,8 +692,12 @@ export const emailService = {
           await transporter.verify();
           liveCheck.smtpOk = true;
         } catch (err) {
+          const msg = err instanceof Error ? err.message : 'SMTP handshake verification failed';
           liveCheck.smtpOk = false;
-          liveCheck.smtpError = err instanceof Error ? err.message : 'SMTP handshake verification failed';
+          liveCheck.smtpError =
+            smtpConfig.isBrevoRelay && /525\s*5\.7\.1|unauthorized ip/i.test(msg)
+              ? 'Brevo SMTP blocked this server\'s dynamic IP address (525 5.7.1). Disable Authorized IPs at https://app.brevo.com/security/authorised_ips.'
+              : msg;
         }
       }
 
@@ -707,6 +714,7 @@ export const emailService = {
 
   async sendEmail(payload: EmailPayload): Promise<EmailSendResult> {
     const errors: string[] = [];
+    let brevoIpBlocked = false;
     const configuredSender = parseConfiguredSender();
 
     // 1. Primary: Brevo Transactional Email API v3 (https://api.brevo.com/v3/smtp/email)
@@ -806,8 +814,20 @@ export const emailService = {
         }
 
         const errMsg = data?.message || data?.code || `HTTP ${res.status}`;
-        errors.push(`Brevo API: ${errMsg}`);
-        console.error('[EmailService] Brevo API rejected email:', errMsg);
+        const isIpBlock =
+          /unrecogni[sz]ed ip address|authorised_ips|authorized_ips|unauthorized ip/i.test(errMsg);
+        if (isIpBlock) {
+          const ipMatch = errMsg.match(/ip address\s+([0-9a-fA-F:.]+)/i);
+          const cleanedIp = ipMatch?.[1]?.replace(/\.$/, '');
+          const detectedIp = cleanedIp ? ` (${cleanedIp})` : '';
+          const friendlyMsg = `Brevo blocked this server's dynamic IP address${detectedIp}. Open https://app.brevo.com/security/authorised_ips and disable Authorized IPs verification (recommended for dynamic cloud hosting) or add the IP address.`;
+          errors.push(`Brevo API: ${friendlyMsg}`);
+          console.warn('[EmailService] Brevo IP authorization block:', friendlyMsg);
+          brevoIpBlocked = true;
+        } else {
+          errors.push(`Brevo API: ${errMsg}`);
+          console.error('[EmailService] Brevo API rejected email:', errMsg);
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         errors.push(`Brevo API: ${msg}`);
@@ -817,7 +837,8 @@ export const emailService = {
 
     // 2. Fallback / Alternative: Brevo SMTP Relay (smtp-relay.brevo.com) or configured SMTP
     const smtpConfig = getSmtpConfig();
-    if (smtpConfig) {
+    const skipRedundantBrevoSmtp = brevoIpBlocked && Boolean(smtpConfig?.isBrevoRelay);
+    if (smtpConfig && !skipRedundantBrevoSmtp) {
       try {
         const transporter = nodemailer.createTransport({
           host: smtpConfig.host,
@@ -852,8 +873,16 @@ export const emailService = {
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        errors.push(`SMTP: ${msg}`);
-        console.error('[EmailService] Failed to send email via SMTP:', msg);
+        const isSmtpIpBlock = /525\s*5\.7\.1|unauthorized ip/i.test(msg);
+        if (isSmtpIpBlock && smtpConfig.isBrevoRelay) {
+          const friendlySmtpMsg =
+            'Brevo SMTP blocked this server\'s dynamic IP address (525 5.7.1). Open https://app.brevo.com/security/authorised_ips and disable Authorized IPs verification (recommended for dynamic cloud hosting) or authorize the IP.';
+          errors.push(`SMTP: ${friendlySmtpMsg}`);
+          console.warn('[EmailService] Brevo SMTP IP authorization block:', friendlySmtpMsg);
+        } else {
+          errors.push(`SMTP: ${msg}`);
+          console.error('[EmailService] Failed to send email via SMTP:', msg);
+        }
       }
     }
 

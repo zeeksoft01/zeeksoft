@@ -1,10 +1,12 @@
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { configureBackendApp } from './backend/src/app';
 import { connectDatabase, startDatabaseReconnectLoop, closeDatabase } from './backend/src/config/database';
 import { seedDatabaseIfEmpty, emailMarketingService } from './backend/src/services';
+import { injectServerSideSeoHtml } from './backend/src/services/seo.service';
 
 dotenv.config();
 
@@ -16,6 +18,26 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
 // Mount the MVC Backend API (/api/*)
 configureBackendApp(app, { standalone: false });
+
+const isHtmlPageRequest = (req: Request): boolean => {
+  if (req.method !== 'GET') return false;
+  const reqPath = (req.path || '/').toLowerCase();
+  if (
+    reqPath.startsWith('/api/') ||
+    reqPath === '/api' ||
+    reqPath.startsWith('/api-docs') ||
+    reqPath.startsWith('/@') ||
+    reqPath.startsWith('/src/') ||
+    reqPath.startsWith('/node_modules/') ||
+    reqPath.startsWith('/assets/') ||
+    reqPath.startsWith('/__')
+  ) {
+    return false;
+  }
+  // Skip static asset requests with file extensions (e.g. .js, .css, .png, .svg, .ico, .jpg)
+  if (/\.[a-z0-9]{2,6}$/i.test(reqPath)) return false;
+  return true;
+};
 
 async function startServer() {
   // Initiate Mongoose connection concurrently so Express/Vite bind port 3000 immediately
@@ -31,6 +53,26 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    // Inject live OpenGraph / Twitter Card / favicon metadata directly in initial HTML for crawlers
+    app.use(async (req: Request, res: Response, next: NextFunction) => {
+      if (!isHtmlPageRequest(req)) {
+        next();
+        return;
+      }
+      try {
+        const indexPath = path.resolve(__dirname, 'index.html');
+        let html = fs.readFileSync(indexPath, 'utf-8');
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        html = await injectServerSideSeoHtml(html, req);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.end(html);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
@@ -54,9 +96,15 @@ async function startServer() {
       })
     );
 
-    app.get('*', (_req: Request, res: Response) => {
+    app.get('*', async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.sendFile(path.resolve(distPath, 'index.html'));
+      try {
+        const rawHtml = fs.readFileSync(path.resolve(distPath, 'index.html'), 'utf-8');
+        const enrichedHtml = await injectServerSideSeoHtml(rawHtml, req);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(enrichedHtml);
+      } catch {
+        res.sendFile(path.resolve(distPath, 'index.html'));
+      }
     });
   }
 

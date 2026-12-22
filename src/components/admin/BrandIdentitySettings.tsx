@@ -11,6 +11,8 @@ import {
   Globe,
   Info,
   Check,
+  ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { SiteSettings } from '../../types';
 import { api } from '../../api/client';
@@ -643,6 +645,63 @@ export const BrandIdentitySettings: React.FC<BrandIdentitySettingsProps> = ({
             </span>
           </div>
         </div>
+      </div>
+
+      {/* 5B. Social Media Link Preview Cache & Debug Helper */}
+      <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h4 className="text-sm font-extrabold text-[#061B45] tracking-tight flex items-center gap-2">
+              <RefreshCw className="w-4 h-4 text-[#FF7900]" />
+              <span>Social Link Preview Validation &amp; Cache Refresh</span>
+            </h4>
+            <p className="text-xs text-slate-500 mt-0.5">
+              WhatsApp, Facebook, LinkedIn, Telegram, and X automatically read your server-rendered OpenGraph and Twitter Card tags. If an old preview image is cached after updating, re-scrape your URL using the tools below.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <a
+            href={`https://developers.facebook.com/tools/debug/?q=${encodeURIComponent(
+              typeof window !== 'undefined' ? window.location.origin : ''
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between gap-2 px-4 py-3 rounded-2xl bg-slate-50 hover:bg-orange-50 border border-slate-200 hover:border-[#FF7900]/40 text-xs font-bold text-[#061B45] transition-colors"
+          >
+            <span>Meta / WhatsApp / FB Debugger</span>
+            <ExternalLink className="w-3.5 h-3.5 text-[#FF7900] shrink-0" />
+          </a>
+          <a
+            href={`https://www.linkedin.com/post-inspector/inspect/${encodeURIComponent(
+              typeof window !== 'undefined' ? window.location.origin : ''
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between gap-2 px-4 py-3 rounded-2xl bg-slate-50 hover:bg-orange-50 border border-slate-200 hover:border-[#FF7900]/40 text-xs font-bold text-[#061B45] transition-colors"
+          >
+            <span>LinkedIn Post Inspector</span>
+            <ExternalLink className="w-3.5 h-3.5 text-[#FF7900] shrink-0" />
+          </a>
+          <a
+            href="https://cards-dev.twitter.com/validator"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between gap-2 px-4 py-3 rounded-2xl bg-slate-50 hover:bg-orange-50 border border-slate-200 hover:border-[#FF7900]/40 text-xs font-bold text-[#061B45] transition-colors"
+          >
+            <span>X (Twitter) Card Validator</span>
+            <ExternalLink className="w-3.5 h-3.5 text-[#FF7900] shrink-0" />
+          </a>
+        </div>
+
+        <p className="text-[11px] text-slate-500">
+          Tip: If WhatsApp or Telegram still shows an older cached preview, share your link once with a cache-busting parameter like{' '}
+          <code className="px-1.5 py-0.5 rounded bg-slate-100 text-[#061B45] font-mono">
+            ?v={Math.floor(Date.now() / 1000)}
+          </code>{' '}
+          to force a fresh fetch.
+        </p>
       </div>
 
       {/* 6. Sticky Bottom Action Bar */}

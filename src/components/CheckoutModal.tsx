@@ -16,6 +16,7 @@ import {
   Sparkles,
   Wallet,
   DollarSign,
+  UserPlus,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Product, Order, PaymentMethod, SiteSettings, SystemUser, WalletSummary } from '../types';
@@ -38,6 +39,8 @@ interface CheckoutModalProps {
   authUser?: SystemUser | null;
   onOpenDashboard?: () => void;
   onOpenDelivery?: (orderId: string, email: string) => void;
+  isAuthenticated?: boolean;
+  onCreateAccount?: (prefillEmail?: string) => void;
 }
 
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
@@ -51,6 +54,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   authUser,
   onOpenDashboard,
   onOpenDelivery,
+  isAuthenticated = false,
+  onCreateAccount,
 }) => {
   const checkoutItems: CheckoutItem[] =
     items && items.length > 0
@@ -334,6 +339,29 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <span className="text-[#FF7900] text-base">₦{formattedTotal}</span>
                 </div>
               </div>
+
+              {!isAuthenticated && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-900">
+                  <span className="flex items-center gap-1.5 font-semibold">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Guest checkout enabled — no account required to buy.</span>
+                  </span>
+                  {onCreateAccount &&
+                    settings.registrationBonusEnabled !== false &&
+                    Number(settings.registrationBonusLocalNgn ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onCreateAccount(customerEmail.trim() || undefined);
+                        }}
+                        className="font-bold text-[#FF7900] hover:underline whitespace-nowrap"
+                      >
+                        Or sign up for ₦{Number(settings.registrationBonusLocalNgn).toLocaleString('en-NG')} bonus
+                      </button>
+                    )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
@@ -1029,7 +1057,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     }}
                     className="btn-zeek-orange w-full py-3.5 rounded-xl text-xs sm:text-sm font-extrabold uppercase tracking-wider"
                   >
-                    Access Your Product / Downloads
+                    Access Product
                   </button>
                 ) : (
                   <a
@@ -1043,6 +1071,42 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     <Send className="w-4 h-4" />
                     <span>I'VE PAID — CHAT ON WHATSAPP</span>
                   </a>
+                )}
+
+                {!isAuthenticated && onCreateAccount && (
+                  <div className="rounded-2xl bg-gradient-to-br from-[#061B45] to-[#0B2A66] text-white p-4 text-left space-y-2.5 border border-[#143977]">
+                    <div className="flex items-start gap-2.5">
+                      <Sparkles className="w-4 h-4 text-[#FF9200] shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <p className="text-xs font-extrabold">
+                          {settings.registrationBonusEnabled !== false &&
+                          Number(settings.registrationBonusLocalNgn ?? 0) > 0
+                            ? `Want a ₦${Number(settings.registrationBonusLocalNgn).toLocaleString('en-NG')} welcome bonus?`
+                            : 'Save this order in your personal vault'}
+                        </p>
+                        <p className="text-[11px] text-slate-300 leading-relaxed">
+                          Create a free account anytime to track future orders, re-access downloads, fund your shopping wallet, and earn affiliate rewards.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const emailToPrefill = createdOrder.customerEmail;
+                        onClose();
+                        onCreateAccount(emailToPrefill);
+                      }}
+                      className="btn-zeek-orange w-full py-2.5 rounded-xl text-[11px] font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>
+                        {settings.registrationBonusEnabled !== false &&
+                        Number(settings.registrationBonusLocalNgn ?? 0) > 0
+                          ? `Create Free Account (Get ₦${Number(settings.registrationBonusLocalNgn).toLocaleString('en-NG')})`
+                          : 'Create Free Account'}
+                      </span>
+                    </button>
+                  </div>
                 )}
 
                 <button

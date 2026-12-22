@@ -1,6 +1,6 @@
 import React from 'react';
-import { X, Trash2, ArrowRight, ShoppingBag, Plus, Minus, Clock } from 'lucide-react';
-import { Product } from '../types';
+import { X, Trash2, ArrowRight, ShoppingBag, Plus, Minus, Clock, Sparkles } from 'lucide-react';
+import { Product, SiteSettings } from '../types';
 
 export interface CartItem {
   product: Product;
@@ -14,6 +14,9 @@ interface CartModalProps {
   onRemoveItem: (productId: string) => void;
   onCheckout: () => void;
   onBrowseProducts: () => void;
+  settings?: SiteSettings;
+  isAuthenticated?: boolean;
+  onCreateAccount?: () => void;
 }
 
 export const CartModal: React.FC<CartModalProps> = ({
@@ -23,6 +26,9 @@ export const CartModal: React.FC<CartModalProps> = ({
   onRemoveItem,
   onCheckout,
   onBrowseProducts,
+  settings,
+  isAuthenticated = false,
+  onCreateAccount,
 }) => {
   const totalAmount = items.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
   const formattedTotal = totalAmount.toLocaleString('en-NG');
@@ -149,6 +155,36 @@ export const CartModal: React.FC<CartModalProps> = ({
             <p className="text-[11px] text-slate-400">
               Taxes included. Digital license credentials or activation invitation delivered securely after payment verification.
             </p>
+
+            {!isAuthenticated &&
+              settings?.registrationBonusEnabled !== false &&
+              Number(settings?.registrationBonusLocalNgn ?? 0) > 0 && (
+                <div className="rounded-xl bg-orange-50 border border-orange-200 px-3 py-2.5 flex items-center gap-2 text-[11px] text-[#061B45]">
+                  <Sparkles className="w-4 h-4 text-[#FF7900] shrink-0" />
+                  <span>
+                    New here? Checkout as a guest anytime, or{' '}
+                    {onCreateAccount ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onCreateAccount();
+                        }}
+                        className="underline font-bold text-[#FF7900] hover:text-[#d96600]"
+                      >
+                        create a free account
+                      </button>
+                    ) : (
+                      'create a free account'
+                    )}{' '}
+                    to claim a{' '}
+                    <strong className="text-[#FF7900]">
+                      ₦{Number(settings?.registrationBonusLocalNgn).toLocaleString('en-NG')}
+                    </strong>{' '}
+                    welcome bonus!
+                  </span>
+                </div>
+              )}
 
             <button
               onClick={() => {
